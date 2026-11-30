@@ -8,10 +8,9 @@ import { formatTime, getPlatformTimezone, isoDaysAgo } from "@/lib/time";
 import { Modal } from "../_employees/Modal";
 import { Stars } from "../_ratings/Stars";
 import { useRoleGate } from "../_routing/useRoleGate";
-import { HISTORY_COLUMNS, KIND_LABEL, TRACKER_COLUMNS, buildHistorySheets, durationText, historyRows, trackerName, trackerRows, type ActivityItem, type HistoryDay } from "./historyXlsx";
+import { KIND_LABEL, TRACKER_COLUMNS, buildHistorySheets, durationText, trackerName, trackerRows, type ActivityItem, type HistoryDay } from "./historyXlsx";
 
 const DAY_MS = 86_400_000;
-const spanDays = (from: string, to: string) => Math.round((new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / DAY_MS) + 1;
 const KIND_CHIP: Record<ActivityItem["kind"] | "ATTENDANCE", string> = {
   ATTENDANCE: "bg-emerald-50 text-emerald-700", TASK: "bg-indigo-50 text-indigo-700", MEETING: "bg-sky-50 text-sky-700", HUDDLE: "bg-violet-50 text-violet-700", BREAK: "bg-amber-50 text-amber-700",
 };
@@ -220,19 +219,17 @@ function HistoryScreen() {
     load();
   }, [load]);
 
-  // Two views of the same record: the attendance table (one row a day) and the detailed activity timeline (every task, meeting, Team Huddle and break).
-  const [view, setView] = useState<"attendance" | "activity">("attendance");
+  // The daily tracker: every task, break, meeting and Team Huddle of the chosen days (plus each day's attendance row), read from the existing records.
   const [activity, setActivity] = useState<{ key: string; items: ActivityItem[] } | null>(null);
   const [activityError, setActivityError] = useState("");
   const rangeKey = `${from}|${to}`;
   useEffect(() => {
-    if (view !== "activity") return;
     let live = true;
     loadActivity(from, to)
       .then((items) => { if (live) { setActivity({ key: rangeKey, items }); setActivityError(""); } })
-      .catch((e: Error) => { if (live) setActivityError(e.message || "Could not load the detailed activity"); });
+      .catch((e: Error) => { if (live) setActivityError(e.message || "Could not load your daily history"); });
     return () => { live = false; };
-  }, [view, from, to, rangeKey]);
+  }, [from, to, rangeKey]);
   const activityItems = activity && activity.key === rangeKey ? activity.items : null;
 
   // CSV is built in the browser from data already on screen — no extra
@@ -269,11 +266,8 @@ function HistoryScreen() {
     if (!data) return;
 
     const asLine = (cells: (string | number)[]) => cells.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",");
-    const headers = view === "activity" ? [...TRACKER_COLUMNS] : [...HISTORY_COLUMNS];
-    const lines =
-      view === "activity"
-        ? (trackerList ?? []).map((r) => asLine([r.showDate ? r.date : "", r.startedAt ? formatTime(r.startedAt) : "", r.endedAt ? formatTime(r.endedAt) : "", trackerName(r), durationText(r.seconds), r.remark]))
-        : historyRows(data.rows.map(toDay)).map((l) => asLine([l.date, l.startIso ? formatTime(l.startIso) : "", l.endIso ? formatTime(l.endIso) : "", l.task, l.mins ?? "", l.remarks]));
+    const headers = [...TRACKER_COLUMNS];
+    const lines = (trackerList ?? []).map((r) => asLine([r.showDate ? r.date : "", r.startedAt ? formatTime(r.startedAt) : "", r.endedAt ? formatTime(r.endedAt) : "", trackerName(r), durationText(r.seconds), r.remark]));
 
     const csv = [headers.join(","), ...lines].join("\n");
     const url = URL.createObjectURL(
@@ -282,7 +276,7 @@ function HistoryScreen() {
 
     const a = document.createElement("a");
     a.href = url;
-    a.download = `my-history${view === "activity" ? "-activity" : ""}-${data.from}-to-${data.to}.csv`;
+    a.download = `my-history-${data.from}-to-${data.to}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -313,7 +307,7 @@ function HistoryScreen() {
           />
           <button
             onClick={exportCsv}
-            disabled={view === "activity" ? !activityItems || activityItems.length === 0 : !data || data.rows.length === 0}
+            disabled={!trackerList || trackerList.length === 0}
             className="rounded-xl border border-indigo-200 text-slate-700 text-sm font-medium px-4 py-2 hover:bg-indigo-50/60 disabled:opacity-40"
           >
             Export CSV
@@ -337,22 +331,35 @@ function HistoryScreen() {
         </div>
       )}
 
-      <div role="tablist" aria-label="History view" className="mb-5 inline-flex rounded-xl bg-white p-1 shadow-[var(--shadow-card)]">
-        {([["attendance", "Attendance history"], ["activity", "Daily tracker"]] as const).map(([key, label]) => (
-          <button
-            key={key}
-            role="tab"
-            aria-selected={view === key}
-            data-testid={`history-tab-${key}`}
-            onClick={() => setView(key)}
-            className={`rounded-lg px-4 py-1.5 text-sm font-medium ${view === key ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-indigo-50/60"}`}
+      {data && (
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+        {[
+          ["Days worked", String(data.summary.daysWorked)],
+          ["Avg productive", hm(data.summary.avgProductive)],
+          ["Total productive", hm(data.summary.totalProductive)],
+          ["Days late", String(data.summary.daysLate)],
+          [
+            "Avg task score",
+            data.summary.avgTaskScore === null
+              ? "—"
+              : `${data.summary.avgTaskScore}%`,
+          ],
+          ["Overall Performance Score", `${pctText(data.summary.weighted)} ${sampleText(data.summary.weighted)}`.trim()],
+        ].map(([label, value]) => (
+          <div
+            key={label}
+            className="rounded-2xl bg-white shadow-[var(--shadow-card)] px-4 py-3"
           >
-            {label}
-          </button>
+            <p className="text-xs text-slate-500">{label}</p>
+            <p className="text-2xl font-semibold text-slate-900 mt-1 tabular-nums">
+              {value}
+            </p>
+          </div>
         ))}
       </div>
+      )}
 
-      {view === "activity" && (
+      {(
         <div data-testid="activity-panel">
           {activityError && <div className="mb-4 rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-sm text-red-700">{activityError}</div>}
           <p className="mb-3 text-xs text-slate-500">Your day, in time order: attendance, then every task, break, meeting and Team Huddle as its own row. Times are the recorded ones. A task shows the time its timer really ran (break and clock-out time taken out), so a task can overlap a meeting or huddle; the rows are not added together. This is exactly what the Excel file contains.</p>
@@ -371,7 +378,11 @@ function HistoryScreen() {
                   return (
                     <tr key={`${r.date}-${r.startedAt}-${i}`} data-kind={r.kind} className={`hover:bg-indigo-50/60 ${r.showDate && i > 0 ? "border-t-2 border-indigo-100" : ""}`}>
                       <td className="px-4 py-2.5 whitespace-nowrap tabular-nums font-medium text-slate-900">
-                        {r.showDate ? new Date(`${r.date}T00:00:00Z`).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }) : ""}
+                        {r.showDate ? (
+                          <button onClick={() => setOpenDay(r.date)} title="See the tasks for this day" className="text-left text-indigo-700 underline-offset-2 hover:underline">
+                            {new Date(`${r.date}T00:00:00Z`).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" })}
+                          </button>
+                        ) : ""}
                       </td>
                       <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-slate-600">{r.startedAt ? formatTime(r.startedAt, hhmm) : <span className="text-slate-300">—</span>}</td>
                       <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-slate-600">{r.endedAt ? formatTime(r.endedAt, hhmm) : r.startedAt ? <span className="text-xs text-slate-400">{r.open ? "in progress" : "—"}</span> : <span className="text-slate-300">—</span>}</td>
@@ -392,75 +403,6 @@ function HistoryScreen() {
         </div>
       )}
 
-      {view === "attendance" && data && (
-        <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
-            {[
-              ["Days worked", String(data.summary.daysWorked)],
-              ["Avg productive", hm(data.summary.avgProductive)],
-              ["Total productive", hm(data.summary.totalProductive)],
-              ["Days late", String(data.summary.daysLate)],
-              [
-                "Avg task score",
-                data.summary.avgTaskScore === null
-                  ? "—"
-                  : `${data.summary.avgTaskScore}%`,
-              ],
-              ["Overall Performance Score", `${pctText(data.summary.weighted)} ${sampleText(data.summary.weighted)}`.trim()],
-            ].map(([label, value]) => (
-              <div
-                key={label}
-                className="rounded-2xl bg-white shadow-[var(--shadow-card)] px-4 py-3"
-              >
-                <p className="text-xs text-slate-500">{label}</p>
-                <p className="text-2xl font-semibold text-slate-900 mt-1 tabular-nums">
-                  {value}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          <div className="rounded-2xl bg-white shadow-[var(--shadow-card)] overflow-x-auto">
-            <table className="w-full text-sm min-w-[640px]">
-              <thead>
-                <tr className="border-b border-indigo-50 bg-slate-50/60">
-                  {HISTORY_COLUMNS.map((h) => (
-                    <th key={h} className={`px-4 py-3 font-medium text-slate-500 ${h === "Mins" ? "text-right" : "text-left"}`}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-indigo-50">
-                {historyRows(data.rows.map(toDay)).map((l) => {
-                  const hhmm = { hour: "2-digit", minute: "2-digit" } as const;
-                  const dayLabelText = new Date(`${l.date}T00:00:00Z`).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
-                  return (
-                    <tr key={l.date} className="hover:bg-indigo-50/60">
-                      <td className="px-4 py-3 whitespace-nowrap tabular-nums text-slate-900">{dayLabelText}</td>
-                      <td className="px-4 py-3 whitespace-nowrap tabular-nums text-slate-600">{l.startIso ? formatTime(l.startIso, hhmm) : "—"}</td>
-                      <td className="px-4 py-3 whitespace-nowrap tabular-nums text-slate-600">{l.endIso ? formatTime(l.endIso, hhmm) : "—"}</td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        {l.task ? (
-                          <button onClick={() => setOpenDay(l.date)} title="See the tasks for this day" className="text-left font-medium text-indigo-700 underline-offset-2 hover:underline">{l.task}</button>
-                        ) : (
-                          <span className="text-slate-300">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right tabular-nums font-medium text-slate-900">{l.mins ?? <span className="font-normal text-slate-300">—</span>}</td>
-                      <td className="px-4 py-3 text-slate-600 [overflow-wrap:anywhere]">{l.remarks || <span className="text-slate-300">—</span>}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-
-            {data.rows.length === 0 && (
-              <p className="px-6 py-10 text-center text-sm text-slate-400">
-                No days recorded in this range.
-              </p>
-            )}
-          </div>
-        </>
-      )}
       {openDay && <DayTasksModal date={openDay} onClose={() => setOpenDay(null)} />}
     </div>
   );
