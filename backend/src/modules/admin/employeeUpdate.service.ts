@@ -22,7 +22,7 @@
 import { prisma } from "../../lib/prisma.js";
 import { canAccess } from "../../lib/companyAccess.logic.js";
 import { groupAdminIds } from "../../lib/companyAccess.js";
-import { stripAddress } from "./managerName.js";
+import { hasNameWord, stripAddress } from "./managerName.js";
 import {
   dayLabel,
   dayNumbers,
@@ -384,7 +384,7 @@ async function runUpdateValidation(viewer: Viewer, input: UpdateInput) {
       } else {
         // The manager is looked for in the employee's OWN company first, then among the active Managers and Admins of every company this viewer may act on
         // (a reporting line may cross companies, and an Admin such as Jayesh may sit in another company). A form of address after the name (sir, madam, mr...) is dropped;
-        // a SINGLE remaining word is accepted only when exactly ONE active Manager or Admin in that list has that first name. The preview says where and how it was found.
+        // a SINGLE remaining word is accepted only when exactly ONE active Manager or Admin in that list has that name word (a record may keep "Md" as the first name, so "Faizan" must match too). The preview says where and how it was found.
         const stripped = stripAddress(mName);
         const full = (x: { firstName: string; lastName: string }) => normName(`${x.firstName} ${x.lastName}`);
         const isMgr = (x: { status: unknown; role: unknown }) => String(x.status) === "ACTIVE" && (x.role === "MANAGER" || x.role === "ADMIN");
@@ -400,8 +400,8 @@ async function runUpdateValidation(viewer: Viewer, input: UpdateInput) {
           hits = sr.list.filter((x) => full(x) === normName(mName));
           how = "full";
           if (hits.length === 0 && stripped && stripped !== normName(mName)) hits = sr.list.filter((x) => full(x) === stripped);
-          if (hits.length === 0 && stripped && !stripped.includes(" ")) {
-            hits = sr.list.filter((x) => isMgr(x) && normName(x.firstName) === stripped);
+          if (hits.length === 0 && stripped) {
+            hits = sr.list.filter((x) => isMgr(x) && hasNameWord(x.firstName, x.lastName, stripped));
             how = "first";
           }
           if (hits.length) break;
@@ -410,7 +410,7 @@ async function runUpdateValidation(viewer: Viewer, input: UpdateInput) {
         if (hits.length === 0) err("reportsToId", "MANAGER_NOT_FOUND", `Reporting manager "${mName}" was not found in ${user.platform.name}, or among the active Managers and Admins of the other companies you manage. The sheet says "${mName}": check the spelling or write the person's HRMS name or employee ID.${groupAdmins.length ? ` Admins with company-wide access: ${crossManagers.filter((x) => groupAdmins.includes(x.id)).map((x) => `${x.firstName} ${x.lastName}`.trim()).join(", ")}.` : ""}`);
         else if (hits.length > 1) err("reportsToId", "MANAGER_AMBIGUOUS", `More than one ${how === "first" ? "Manager or Admin" : "person"} is called "${mName}" (${hits.map((x) => x.employeeCode).join(", ")}). Write the full name or the manager's employee ID.`);
         else {
-          if (how === "first") notes.push(`Reporting manager "${mName}" was read as ${hits[0].firstName} ${hits[0].lastName} (${hits[0].employeeCode}, ${where(hits[0])}): the only active Manager or Admin with that first name. Check it is right.`);
+          if (how === "first") notes.push(`Reporting manager "${mName}" was read as ${hits[0].firstName} ${hits[0].lastName} (${hits[0].employeeCode}, ${where(hits[0])}): the only active Manager or Admin with that name. Check it is right.`);
           else if (!ownSearch) notes.push(`Reporting manager ${hits[0].firstName} ${hits[0].lastName} (${hits[0].employeeCode}) was found in ${where(hits[0])}, another company you manage.`);
           target = hits[0].id;
         }

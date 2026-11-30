@@ -27,7 +27,7 @@ import bcrypt from "bcryptjs";
 import readXlsxFile from "read-excel-file/node";
 import { prisma } from "../../lib/prisma.js";
 import { accessFor, groupAdminIds, type Access } from "../../lib/companyAccess.js";
-import { stripAddress } from "./managerName.js";
+import { hasNameWord, stripAddress } from "./managerName.js";
 import { canAccess } from "../../lib/companyAccess.logic.js";
 import { allocateEmployeeCode } from "./employeeCode.js";
 import { sendWelcome } from "../onboarding/onboarding.mail.js";
@@ -1054,7 +1054,7 @@ async function runValidation(viewer: Viewer, input: PreviewInput) {
       if (hits.length === 0) {
         // not in this company: an Admin with company-wide access (full name, or with a form of address such as "sir" dropped)
         const want = normName(nameT), stripped = stripAddress(nameT);
-        const gh = groupPeople.filter((g) => normName(`${g.firstName} ${g.lastName}`) === want || (stripped !== want && normName(`${g.firstName} ${g.lastName}`) === stripped) || (!stripped.includes(" ") && normName(g.firstName) === stripped));
+        const gh = groupPeople.filter((g) => normName(`${g.firstName} ${g.lastName}`) === want || (stripped !== want && normName(`${g.firstName} ${g.lastName}`) === stripped) || (!!stripped && hasNameWord(g.firstName, g.lastName, stripped)));
         if (gh.length === 1) {
           found = { ref: { kind: "db", userId: gh[0].id }, code: gh[0].employeeCode ?? "", role: String(gh[0].role) };
           w.result.notes.push(`Reporting manager "${nameT}" was read as ${gh[0].firstName} ${gh[0].lastName} (${gh[0].employeeCode}), an Admin with company-wide access.`);

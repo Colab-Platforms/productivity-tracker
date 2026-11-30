@@ -14,7 +14,8 @@ const call = async (m, p, t, b) => {
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (c ? "" : "  -> " + String(JSON.stringify(x)).slice(0, 300))); };
 const PW = "Prv@12345678";
-const VOLATILE = /^(generatedAt|serverTime|serverNow|now|today|updatedAt|time|at)$/;
+// a session that is still RUNNING is worked out live (its productive time grows between two calls), so those time figures are volatile; every task figure stays compared
+const VOLATILE = /^(generatedAt|serverTime|serverNow|now|today|updatedAt|time|at|productiveSeconds|attainment|avgProductive|totalProductive|elapsedSeconds)$/;
 const clean = (v) => Array.isArray(v) ? v.map(clean) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => !VOLATILE.test(k)).map(([k, x]) => [k, clean(x)])) : v;
 const same = (a, b) => JSON.stringify(clean(a)) === JSON.stringify(clean(b));
 const firstDiff = (a, b, path = "") => { a = clean(a); b = clean(b); if (JSON.stringify(a) === JSON.stringify(b)) return null; if (a && b && typeof a === "object" && typeof b === "object") { for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) { const d = firstDiff(a[k], b[k], path + "." + k); if (d) return d; } } return path + ": " + JSON.stringify(a)?.slice(0, 60) + " vs " + JSON.stringify(b)?.slice(0, 60); };
