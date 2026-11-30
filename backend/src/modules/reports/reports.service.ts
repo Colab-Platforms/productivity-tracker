@@ -454,6 +454,8 @@ export async function getTeamReport(
   // below are unchanged. Same calculation as the employee and manager screens.
   const huddleMap = await huddleSecondsByDay(userIds, from, lastDay);
   const nowDate = new Date();
+  // days of a HALF-day leave: arriving late on those is not a late arrival (the person is expected in for the other half only)
+  const halfLeaveKeys = new Set(leaveDays.filter((l) => l.isHalfDay).map((l) => `${l.userId}|${toKey(l.date)}`));
 
   for (const s of sessions) {
     if (String(s.status) === "ACTIVE" && !s.logoutAt) hasOpenSessions = true;
@@ -464,7 +466,7 @@ export async function getTeamReport(
     // a session still running is worked out live (its stored figure is only as fresh as its last write); a finished one keeps its recorded figure
     const productive = freshProductiveSeconds(s, nowDate);
     // late by the owner's arrival rule (first clock-in after 09:45, company time): needs no personal shift, so it holds for everyone
-    const lateToday = isLateArrival(s.loginAt, s.user?.platform?.timezone ?? "Asia/Kolkata");
+    const lateToday = !halfLeaveKeys.has(`${s.userId}|${toKey(s.date)}`) && isLateArrival(s.loginAt, s.user?.platform?.timezone ?? "Asia/Kolkata");
 
     if (person) {
       person.daysPresent += 1;

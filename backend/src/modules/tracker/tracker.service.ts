@@ -835,7 +835,8 @@ export async function getTeamLiveStatus(viewerId: string) {
   ]);
 
   const byUser = new Map(sessions.map((s) => [s.userId, s]));
-  const onLeave = new Set(leaveDays.map((l) => l.userId));
+  // On leave = a FULL-day leave, or a half-day leave when the person has not clocked in. Somebody on a half-day leave who IS clocked in is working the other half.
+  const onLeave = new Set(leaveDays.filter((l) => !l.isHalfDay || !byUser.has(l.userId)).map((l) => l.userId));
   const now = Date.now();
   const remarkOf = await remarksBySession(sessions.map((s) => s.id));
 
@@ -998,14 +999,18 @@ export async function getHistory(userId: string, fromStr?: string, toStr?: strin
       wasLateLogin: s.wasLateLogin,
       lateByMinutes: s.lateByMinutes,
       // late by the owner's arrival rule (first clock-in after 09:45, company time): needs no personal shift, so it works for everyone
-      lateByArrival: isLateArrival(s.loginAt, ctx.timezone),
+      // (not on a half-day leave day: the person is expected in for the other half only, the same as the Attendance report and the Calendar)
+      lateByArrival: !(leaveByDate.get(k)?.isHalfDay === true) && isLateArrival(s.loginAt, ctx.timezone),
       lateRemark: remarkOf.get(s.id) ?? null,
       // Arrival against the 09:45 / 10:15 rule (a view only, the existing late fields are unchanged)
       arrival: (() => { const c = calendarStatus({ engineStatus: "PRESENT", loginAt: s.loginAt, isToday: false, timezone: ctx.timezone }); return c === "PRESENT" ? "ON_TIME" : c; })(),
       arrivalMinutes: minutesAfterLimit(s.loginAt, ctx.timezone),
       huddleSeconds: huddleMap.get(`${userId}|${k}`) ?? 0,
       autoClosed: s.autoClosed,
-      onLeave: leaveByDate.has(k),
+      // a FULL-day leave takes the day out of "worked"; a half-day leave does not: the person clocked in for the other half, and that day, its hours and its
+      // lateness are real work (they used to be dropped from Days worked, the totals and the averages)
+      onLeave: leaveByDate.has(k) && !leaveByDate.get(k)!.isHalfDay,
+      halfDayLeave: leaveByDate.has(k) && leaveByDate.get(k)!.isHalfDay === true,
       leaveType: leaveByDate.get(k)?.leaveType ?? null,
       taskTotal: dayTasks.length,
       taskDone: dayTasks.filter((t) => String(t.status) === "COMPLETED").length,

@@ -58,6 +58,9 @@ const PW = "Hcd@12345678";
   await sess(hr, d1, "10:30", 7.5);
 
   const runLate = running ? (await q(`select (extract(hour from (l at time zone $1))*60 + extract(minute from (l at time zone $1)))::int > 585 as late from (select "loginAt" at time zone 'utc' as l from work_sessions where "userId"=$2 and date=$3::date) t`, [A.timezone, emp, today]))[0].late : false;
+  // a HALF-day leave on a day the employee clocked in (the other half was worked), and a FULL-day leave with no clock-in
+  await q(`insert into leave_days (id,"platformId","userId",date,"leaveType","isHalfDay","isFirstHalf","markedById","createdAt") values (gen_random_uuid(),$1,$2,$3::date,'CASUAL',true,false,$4,now())`, [A.id, emp, d3, mgr]);
+  if (running) await q(`insert into leave_days (id,"platformId","userId",date,"leaveType","isHalfDay","isFirstHalf","markedById","createdAt") values (gen_random_uuid(),$1,$2,$3::date,'CASUAL',true,true,$4,now())`, [A.id, emp, today, mgr]);
   const sessionsBefore = (await q(`select count(*)::int n from work_sessions where "userId"=$1`, [emp]))[0].n;
   const H = async (tok, from, to) => (await call("GET", `/tracker/history?from=${from}&to=${to}`, tok)).b;
   const rangeFrom = oldest;
@@ -66,7 +69,7 @@ const PW = "Hcd@12345678";
 
   console.log("\n## Employee cards vs the raw rows");
   ok("Days worked = the days with a clock-in record in the range (" + nSess + ")", s.daysWorked === nSess, s);
-  ok("Days late = clock-ins after 09:45 by the arrival rule (10:40 and 10:05, plus today's running login when it is itself after 09:45), although NO stored shift flag exists", s.daysLate === 2 + (runLate ? 1 : 0) && (await q(`select count(*)::int n from work_sessions where "userId"=$1 and "wasLateLogin"`, [emp]))[0].n === 0, { daysLate: s.daysLate });
+  ok("Days late = clock-ins after 09:45 by the arrival rule (10:40 and 10:05; today's login is on a half-day leave, so it is not counted late), although NO stored shift flag exists", s.daysLate === 2 && (await q(`select count(*)::int n from work_sessions where "userId"=$1 and "wasLateLogin"`, [emp]))[0].n === 0, { daysLate: s.daysLate });
   const finished = 8.5 + 7 + 8 + 6.5;
   if (running) {
     const todayRow = h.rows.find((r) => r.date === today);
@@ -74,6 +77,7 @@ const PW = "Hcd@12345678";
     ok("the running day is worked out live (about 2.5 h = 3 h on site minus a 30-min lunch), not the stale stored 0", storedRaw === 0 && Math.abs(todayRow.productiveSeconds - 9000) < 120, { stored: storedRaw, shown: todayRow.productiveSeconds });
   }
   ok("Total productive = the sum of every day's productive time, finished days exactly as recorded", Math.abs(s.totalProductive - (finished * 3600 + (running ? 9000 : 0))) < 120, { total: s.totalProductive, expected: finished * 3600 + (running ? 9000 : 0) });
+  ok("a half-day leave on a day he clocked in still counts as a day worked, with its hours (nothing is dropped)", h.rows.some((r) => r.date === d3 && r.onLeave === false && r.halfDayLeave === true) && s.daysWorked === nSess && s.daysOnLeave === 0, { rows: h.rows.map((r) => [r.date, r.onLeave, r.halfDayLeave]), s });
   ok("Average productive = total / days worked", s.avgProductive === Math.round(s.totalProductive / s.daysWorked), s);
   const w = s.weighted || {};
   ok("Overall Performance: eligible 4 (3 done + 1 open), completed 3, rated 2, 1 awaiting evaluation", w.tasks === 4 && w.completed === 3 && w.ratedTasks === 2 && w.awaitingRating === 1, w);
@@ -109,6 +113,7 @@ const PW = "Hcd@12345678";
   const ar = await call("GET", `/team-attendance/attendance?from=${rangeFrom}&to=${today}&userId=${emp}`, tM);
   ok("the Attendance report shows the same Late days as My History (arrival rule), beside an Attendance % that late arrival does not change", ar.s === 200 && ar.b.kpis.lateDays === s.daysLate && typeof ar.b.kpis.attendancePct === "number", ar.b && ar.b.kpis);
   ok("the Attendance report also says how many leave days and holidays are not counted as working days", typeof ar.b.kpis.leaveDays === "number" && typeof ar.b.kpis.holidayDays === "number", ar.b && ar.b.kpis);
+  if (running) { const live = await call("GET", "/tracker/team", tM); const me = (Array.isArray(live.b) ? live.b : live.b.people || live.b.members || []).find((x) => x.userId === emp || x.id === emp); ok("Live Team: a person on a HALF-day leave who is clocked in and working is not shown as On leave", !!me && me.status !== "ON_LEAVE", me && me.status); }
   ok("reading changed no record", (await q(`select count(*)::int n from work_sessions where "userId"=$1`, [emp]))[0].n === sessionsBefore);
   await wipe(); await db.end();
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

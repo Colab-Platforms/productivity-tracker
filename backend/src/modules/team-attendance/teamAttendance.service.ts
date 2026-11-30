@@ -558,8 +558,18 @@ export async function getAttendanceReport(
         label = "Absent (not clocked in yet)";
         note = null;
       }
+      // PRESENT = a clock-in and clock-out record, whatever the hours (owner's rule for the reports, 2026-11-30). The engine's hours rule (8 h full, 4 h half) still
+      // decides payroll, so a day it calls half or absent is shown as Present here with `shortHours` set and the hours kept in the note: nothing is hidden or deducted.
+      // A half-day LEAVE is different (no worked day to count) and stays as the engine says.
+      let shortHours = false;
+      if (d.loginAt && d.leaveHalfDay === null && (status === "HALF_DAY" || status === "ABSENT")) {
+        shortHours = true;
+        note = `Short hours: ${Math.round(worked * 100) / 100}h worked (under the ${status === "ABSENT" ? "4h half-day" : "8h full-day"} mark). Counted present because the day has a clock-in and clock-out.`;
+        status = "PRESENT";
+        label = "Present";
+      }
       // "Absent" means eligible with no clock-in, so the filter finds the not-in-yet rows too (they are counted as absent in the totals).
-      if (q.status && status !== q.status && !(q.status === "ABSENT" && status === "NOT_CLOCKED_IN")) continue;
+      if (q.status && status !== q.status && !(q.status === "ABSENT" && status === "NOT_CLOCKED_IN") && !(q.status === "HALF_DAY" && shortHours)) continue;
 
       // "Late Remark": the first check-in against the 09:45 / 10:15 arrival rule (the calendar's rule), in the person's company time. A view only:
       // the existing Status and Late columns above keep their own rules. Absent only after the day is over; today is "Not in yet".
@@ -587,7 +597,7 @@ export async function getAttendanceReport(
         diagnostic.push({
           employeeCode: who.code, name: who.name, joiningDate: who.joined, date: d.date, clockIn: d.loginAt ?? null, hasClockIn: d.loginAt !== null,
           status, statusLabel: label, countedInTotals: counted,
-          reason: counted ? (status === "NOT_CLOCKED_IN" ? "Eligible today, no clock-in yet: counted as absent" : status === "ABSENT" ? (d.loginAt ? "Clocked in but under the half-day hours: counted as absent" : "Eligible working day with no clock-in: absent") : null)
+          reason: counted ? (status === "NOT_CLOCKED_IN" ? "Eligible today, no clock-in yet: counted as absent" : status === "PRESENT" && shortHours ? "Clock-in and clock-out recorded: counted present (hours were under the engine's full-day mark)" : status === "ABSENT" ? "Eligible working day with no clock-in: absent" : null)
             : status === "LEAVE" ? "Approved leave" : status === "HOLIDAY" ? "Holiday" : status === "WEEK_OFF" ? "Weekly off (not a working day for this person)" : status === "NOT_TRACKED" ? "Nobody in the company clocked in this day, so the tracker was not in use" : "Not counted",
         });
       }
@@ -621,6 +631,7 @@ export async function getAttendanceReport(
         correctedBy: sid ? correctedByOf.get(sid) ?? null : null,
         breakBudgetSeconds: who.breakBudgetSeconds,
         stillWorking: !!live,
+        shortHours, // counted Present although the hours were under the engine's full/half-day mark (see the note)
         autoClosed: d.autoClosed,
         note,
         status,
@@ -657,6 +668,7 @@ export async function getAttendanceReport(
       absent,
       notYet: notYetIn, // already inside `absent`: shown as a footnote, never added on top
       workingDays: counted,
+      shortHoursDays: rows.filter((r) => r.shortHours === true).length, // already inside `present`: shown as a footnote, never added on top
       // person-days that are NOT working days for the attendance figures, so the card can say why two people's working days differ
       // late days = first clock-in after 09:45 (Late or Half Day arrival). Shown beside Attendance %, which is NOT affected by it (hours decide a half day)
       lateDays: rows.filter((r) => r.arrival === "LATE" || r.arrival === "HALF_DAY").length,

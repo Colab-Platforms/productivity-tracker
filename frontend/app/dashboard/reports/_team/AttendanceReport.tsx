@@ -32,7 +32,7 @@ type Row = {
 type Report = {
   generatedAt: string; timezone: string; today: string; from: string; to: string;
   options: { people: { id: string; name: string; code: string | null }[]; teams: { id: string; name: string }[]; shifts: string[] };
-  kpis: { employees: number; present: number; halfDay: number; absent: number; notYet: number; workingDays: number; lateDays?: number; leaveDays?: number; holidayDays?: number; attendancePct: number | null; totalWorkedHours: number; avgWorkedHours: number | null };
+  kpis: { employees: number; present: number; halfDay: number; absent: number; notYet: number; workingDays: number; shortHoursDays?: number; lateDays?: number; leaveDays?: number; holidayDays?: number; attendancePct: number | null; totalWorkedHours: number; avgWorkedHours: number | null };
   rows: Row[];
   scope?: { orgTotal: number; filteredTotal: number };
 };
@@ -347,13 +347,13 @@ export default function AttendanceReport({ filters, ready = true, onScope, self 
           <Kpi tone="red" label="Absent" value={k ? String(k.absent) : "—"} sub={k && k.notYet > 0 ? `${unit} · ${k.notYet} not clocked in yet` : k && k.workingDays > 0 ? `${unit} · no clock-in on a working day` : unit}
             icon={<Icon><circle cx="9" cy="8" r="3" /><path d="M3 20c0-3.3 2.7-6 6-6M16 14l5 5M21 14l-5 5" /></Icon>} />
           <Kpi tone="purple" label="Attendance %" value={k?.attendancePct == null ? "—" : `${k.attendancePct}%`}
-            sub={k ? (k.workingDays > 0 ? `${Math.round((k.present + k.halfDay * 0.5) * 100) / 100} of ${k.workingDays} working ${unit} (a half day counts 0.5)${k.lateDays !== undefined ? ` · ${k.lateDays} late ${k.lateDays === 1 ? "day" : "days"}` : ""}` : "no working days counted yet") : " "}
+            sub={k ? (k.workingDays > 0 ? `${Math.round((k.present + k.halfDay * 0.5) * 100) / 100} of ${k.workingDays} working ${unit} ${k.halfDay > 0 ? "(a half-day leave counts 0.5)" : "(present = clock-in and clock-out)"}${k.lateDays !== undefined ? ` · ${k.lateDays} late ${k.lateDays === 1 ? "day" : "days"}` : ""}` : "no working days counted yet") : " "}
             icon={<Icon><path d="M19 5L5 19" /><circle cx="7" cy="7" r="2" /><circle cx="17" cy="17" r="2" /></Icon>} />
         </div>
 
         {k && (
           <p className="text-sm text-slate-600">
-            <b className="font-semibold text-slate-900">{k.halfDay}</b> half day · <b className="font-semibold text-slate-900" title="First clock-in after 09:45. Late arrival does not change Attendance %: only the hours worked decide a half day.">{k.lateDays ?? 0}</b> late {(k.lateDays ?? 0) === 1 ? "day" : "days"} · <b className="font-semibold text-slate-900">{k.notYet}</b> of the absent have not clocked in yet today{(k.leaveDays ?? 0) > 0 || (k.holidayDays ?? 0) > 0 ? <> · <span title="Approved leave and holidays are not working days, so they are left out of Present, Absent, Working days and Attendance %">not counted as working days: {k.leaveDays ? `${k.leaveDays} approved leave` : ""}{k.leaveDays && k.holidayDays ? ", " : ""}{k.holidayDays ? `${k.holidayDays} holiday` : ""}</span></> : null} · total{" "}
+            <b className="font-semibold text-slate-900">{k.halfDay}</b> half day · <b className="font-semibold text-slate-900" title="Days with a clock-in and clock-out but under the full-day hours. They are counted as Present here; payroll still follows the hours rule.">{k.shortHoursDays ?? 0}</b> short-hours {(k.shortHoursDays ?? 0) === 1 ? "day" : "days"} (counted present) · <b className="font-semibold text-slate-900" title="First clock-in after 09:45. Late arrival does not change Attendance %: only the hours worked decide a half day.">{k.lateDays ?? 0}</b> late {(k.lateDays ?? 0) === 1 ? "day" : "days"} · <b className="font-semibold text-slate-900">{k.notYet}</b> of the absent have not clocked in yet today{(k.leaveDays ?? 0) > 0 || (k.holidayDays ?? 0) > 0 ? <> · <span title="Approved leave and holidays are not working days, so they are left out of Present, Absent, Working days and Attendance %">not counted as working days: {k.leaveDays ? `${k.leaveDays} approved leave` : ""}{k.leaveDays && k.holidayDays ? ", " : ""}{k.holidayDays ? `${k.holidayDays} holiday` : ""}</span></> : null} · total{" "}
             <b className="font-semibold text-slate-900">{hmFromHours(k.totalWorkedHours)}</b> worked · average{" "}
             <b className="font-semibold text-slate-900">{hmFromHours(k.avgWorkedHours)}</b> per day worked
           </p>

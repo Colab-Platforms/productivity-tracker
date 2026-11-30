@@ -84,6 +84,8 @@ export async function getTimesheet(userId: string, fromStr?: string, toStr?: str
   );
 
   const sessionByDay = new Map(sessions.map((s) => [iso(s.date), s]));
+  // days of a half-day leave: arriving after 09:45 is not a late arrival then
+  const halfLeaveDays = new Set((await prisma.leaveDay.findMany({ where: { userId, date: { gte: from, lte: to }, isHalfDay: true }, select: { date: true } })).map((l) => iso(l.date)));
   const remarkOf = await remarksBySession(sessions.map((s) => s.id));
   // The split of each day's productive time (regular / Team Huddle / other eligible). One shared function, so the manager
   // screens show exactly the same numbers. It never changes the productive total.
@@ -228,7 +230,7 @@ export async function getTimesheet(userId: string, fromStr?: string, toStr?: str
       // productive time, and meetings sit inside productive time.
       elapsedSeconds: productiveSeconds + breakSeconds + washroomSeconds,
       // late by the owner's arrival rule (first clock-in after 09:45, company time), the same rule as My History and Reports
-      lateDays: sessions.filter((s) => isLateArrival(s.loginAt, ctx.timezone)).length,
+      lateDays: sessions.filter((s) => !halfLeaveDays.has(iso(s.date)) && isLateArrival(s.loginAt, ctx.timezone)).length,
     },
     days,
   };
