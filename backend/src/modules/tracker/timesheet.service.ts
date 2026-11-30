@@ -19,7 +19,8 @@
 
 import { prisma } from "../../lib/prisma.js";
 import { parseIsoDay, platformToday } from "../../lib/dates.js";
-import { awayOf, awayRows, breakRowSeconds } from "./activityClass.js";
+import { awayOf, awayRows, breakRowSeconds, freshProductiveSeconds } from "./activityClass.js";
+import { isLateArrival } from "../team-attendance/arrival.logic.js";
 import { getTeamReport } from "../reports/reports.service.js";
 import { getContext } from "./tracker.service.js";
 import { remarksBySession } from "./lateRemarks.js";
@@ -135,7 +136,7 @@ export async function getTimesheet(userId: string, fromStr?: string, toStr?: str
             loginAt: s.loginAt,
             logoutAt: s.logoutAt,
             autoClosed: s.autoClosed,
-            productiveSeconds: s.productiveSeconds,
+            productiveSeconds: freshProductiveSeconds(s, nowDate), // a running day is worked out live, a finished one keeps its recorded figure
             breakSeconds: awayOf(s, nowDate).breakSeconds,
             washroomSeconds: awayOf(s, nowDate).washroomSeconds,
             discussionSeconds: awayOf(s, nowDate).discussionSeconds,
@@ -185,7 +186,7 @@ export async function getTimesheet(userId: string, fromStr?: string, toStr?: str
     });
   }
 
-  const productiveSeconds = sessions.reduce((n, s) => n + s.productiveSeconds, 0);
+  const productiveSeconds = sessions.reduce((n, s) => n + freshProductiveSeconds(s, nowDate), 0);
   const breakSeconds = sessions.reduce((n, s) => n + awayOf(s, nowDate).breakSeconds, 0);
   const washroomSeconds = sessions.reduce((n, s) => n + awayOf(s, nowDate).washroomSeconds, 0);
   const discussionSeconds = sessions.reduce((n, s) => n + awayOf(s, nowDate).discussionSeconds, 0);
@@ -226,7 +227,8 @@ export async function getTimesheet(userId: string, fromStr?: string, toStr?: str
       // Productive + counted break + washroom: the whole time on site. Away time is never added to
       // productive time, and meetings sit inside productive time.
       elapsedSeconds: productiveSeconds + breakSeconds + washroomSeconds,
-      lateDays: sessions.filter((s) => s.wasLateLogin).length,
+      // late by the owner's arrival rule (first clock-in after 09:45, company time), the same rule as My History and Reports
+      lateDays: sessions.filter((s) => isLateArrival(s.loginAt, ctx.timezone)).length,
     },
     days,
   };

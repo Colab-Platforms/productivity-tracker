@@ -342,12 +342,12 @@ export default function AttendanceReport({ filters, ready = true, onScope, self 
         <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 ${loading ? "opacity-60" : ""}`}>
           <Kpi tone="blue" label="Employees" value={k ? String(k.employees) : "—"} sub={report ? (singleDay ? report.from : `${dayLabel(report.from)} – ${dayLabel(report.to)}`) : " "}
             icon={<Icon><circle cx="9" cy="8" r="3" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M17 11a3 3 0 100-6M21 20c0-2.5-1.5-4.6-3.7-5.5" /></Icon>} />
-          <Kpi tone="green" label="Present" value={k ? String(k.present) : "—"} sub={unit}
+          <Kpi tone="green" label="Present" value={k ? String(k.present) : "—"} sub={k && k.halfDay > 0 ? `${unit} · plus ${k.halfDay} half ${k.halfDay === 1 ? "day" : "days"}` : unit}
             icon={<Icon><circle cx="9" cy="8" r="3" /><path d="M3 20c0-3.3 2.7-6 6-6M16 17l2 2 4-4" /></Icon>} />
-          <Kpi tone="red" label="Absent" value={k ? String(k.absent) : "—"} sub={k && k.notYet > 0 ? `${unit} · ${k.notYet} not clocked in yet` : unit}
+          <Kpi tone="red" label="Absent" value={k ? String(k.absent) : "—"} sub={k && k.notYet > 0 ? `${unit} · ${k.notYet} not clocked in yet` : k && k.workingDays > 0 ? `${unit} · no clock-in on a working day` : unit}
             icon={<Icon><circle cx="9" cy="8" r="3" /><path d="M3 20c0-3.3 2.7-6 6-6M16 14l5 5M21 14l-5 5" /></Icon>} />
           <Kpi tone="purple" label="Attendance %" value={k?.attendancePct == null ? "—" : `${k.attendancePct}%`}
-            sub={k ? (k.workingDays > 0 ? `${k.present + k.halfDay} of ${k.workingDays} working ${unit}` : "no working days counted yet") : " "}
+            sub={k ? (k.workingDays > 0 ? `${Math.round((k.present + k.halfDay * 0.5) * 100) / 100} of ${k.workingDays} working ${unit} (a half day counts 0.5)` : "no working days counted yet") : " "}
             icon={<Icon><path d="M19 5L5 19" /><circle cx="7" cy="7" r="2" /><circle cx="17" cy="17" r="2" /></Icon>} />
         </div>
 

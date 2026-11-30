@@ -48,6 +48,8 @@ export type WTask = {
   approvalStatus?: unknown;
   outcome?: unknown; // PARTIALLY_COMPLETED = the manager's partial mark; FAILED = an old grade
   completedAt?: Date | string | null;
+  /** A manager's OWN self-managed task: no manager evaluates it, so it can never be "awaiting a rating". Counted in completion, never in the rating part. */
+  selfManaged?: boolean;
 };
 export type ScoreOptions = {
   /** As-of moment of the report: a completion after it does not count (the task is unfinished as of that report). null/undefined = no cutoff (live views). */
@@ -98,6 +100,10 @@ export type Weighted = {
   ratingContribution: number | null; // rating % x 0.40
   /** submitted tasks that are not eligible, with the reason; shown beside the score so nobody wonders where a task went */
   notScored: { waitingForApproval: number; rejected: number };
+  /** true when every completed task is a manager's own self-managed task: no evaluation applies and the score is the completion alone (not "awaiting evaluation") */
+  ratingNotApplicable: boolean;
+  /** eligible tasks that are the manager's own self-managed work */
+  selfManagedTasks: number;
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -105,7 +111,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 export function weightedPerformance(tasks: readonly WTask[], opts: ScoreOptions = {}): Weighted {
   // each task once (the same id may appear in two lists that were joined)
   const seen = new Set<string>();
-  let eligible = 0, completed = 0, partial = 0, after = 0, rated = 0, ratingSum = 0, waiting = 0, rejected = 0;
+  let eligible = 0, completed = 0, partial = 0, after = 0, rated = 0, ratingSum = 0, waiting = 0, rejected = 0, selfEligible = 0, completedSelf = 0;
   for (const t of tasks) {
     const id = t.id ? String(t.id) : null;
     if (id) { if (seen.has(id)) continue; seen.add(id); }
@@ -114,24 +120,30 @@ export function weightedPerformance(tasks: readonly WTask[], opts: ScoreOptions 
     if (approval === "REJECTED") rejected++;
     if (!isEligible(t)) continue;
     eligible++;
+    if (t.selfManaged) selfEligible++;
     if (isCompletedTask(t, opts)) {
       completed++;
-      if (hasRating(t.rating)) { rated++; ratingSum += t.rating as number; }
+      if (t.selfManaged) completedSelf++;
+      else if (hasRating(t.rating)) { rated++; ratingSum += t.rating as number; }
     } else {
       if (String(t.status) === "COMPLETED" && String(t.outcome ?? "") === "PARTIALLY_COMPLETED") partial++;
       else if (String(t.status) === "COMPLETED" && isCompletedTask(t)) after++; // completed, but only after the cutoff
     }
   }
-  const awaiting = completed - rated;
+  const ratable = completed - completedSelf; // completed tasks a manager can actually rate
+  const awaiting = ratable - rated;
   const completionPercent = eligible > 0 ? (completed / eligible) * 100 : null;
   const ratingPercent = rated > 0 ? (ratingSum / (rated * 5)) * 100 : null;
   const completionContribution = completionPercent === null ? null : completionPercent * COMPLETION_WEIGHT;
   const ratingContribution = ratingPercent === null ? null : ratingPercent * RATING_WEIGHT;
 
+  const ratingNotApplicable = eligible > 0 && completed > 0 && ratable === 0;
   let status: PerformanceStatus;
   let overall: number | null;
   if (eligible === 0) { status = "NO_TASKS"; overall = null; }
   else if (completed === 0) { status = "FINAL"; overall = 0; } // nothing completed: nothing to rate, the completion part is 0
+  // Every completed task is the manager's own self-managed work: nobody evaluates it, so the rating part does not apply and the score is the completion alone.
+  else if (ratable === 0) { status = "FINAL"; overall = completionPercent as number; }
   else if (rated === 0) { status = "AWAITING_EVALUATION"; overall = null; }
   else {
     status = awaiting > 0 ? "PROVISIONAL" : "FINAL";
@@ -147,7 +159,9 @@ export function weightedPerformance(tasks: readonly WTask[], opts: ScoreOptions 
     partial,
     completedAfterCutoff: after,
     completionPercent: completionPercent === null ? null : r2(completionPercent),
-    completionContribution: completionContribution === null ? null : r2(completionContribution),
+    completionContribution: ratingNotApplicable ? (completionPercent === null ? null : r2(completionPercent)) : completionContribution === null ? null : r2(completionContribution),
+    ratingNotApplicable,
+    selfManagedTasks: selfEligible,
     ratedTasks: rated,
     awaitingRating: awaiting,
     ratingSum,

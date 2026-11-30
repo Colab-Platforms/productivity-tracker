@@ -14,6 +14,7 @@ import { useMe } from "../../layout";
 import { PRESETS, rangeFor, type Preset } from "./ranges";
 import TargetsPanel from "./TargetsPanel";
 import EvaluationModal, { type Evaluation } from "./EvaluationModal";
+import EfficiencyBreakdown, { efficiencyCell, type EffSummary } from "./EfficiencyBreakdown";
 import PersonTasks, { REASON_TEXT, type Reason, type TaskSummary } from "./ProductivityPersonTasks";
 import { PROGRESS_LABEL } from "../../_progress/progress";
 
@@ -77,6 +78,9 @@ export default function ProductivityReport({ canSetTargets, filters, ready = tru
   const [open, setOpen] = useState<string | null>(null);
   const [evalFor, setEvalFor] = useState<string | null>(null); // the person whose Manager evaluation window is open
   const [breakdown, setBreakdown] = useState<string | null>(null); // the person whose score breakdown is open
+  // Work efficiency (the points the owner set, attendance included) for the same people and dates; read apart so a failure never hides the task table
+  const [eff, setEff] = useState<Map<string, EffSummary>>(new Map());
+  const [effFor, setEffFor] = useState<string | null>(null);
   const [reloadTargets, setReloadTargets] = useState(0);
 
   const [hourDate, setHourDate] = useState("");
@@ -98,6 +102,9 @@ export default function ProductivityReport({ canSetTargets, filters, ready = tru
       const d = await apiGet<Productivity>(`${base}/productivity?${qs.toString()}${hrQuery ? `&${hrQuery}` : ""}`);
       setData(d);
       onScope?.(d.scope ?? null);
+      apiGet<{ people: { userId: string; efficiency: EffSummary }[] }>(`${base}/efficiency?${qs.toString()}${hrQuery ? `&${hrQuery}` : ""}`)
+        .then((x) => setEff(new Map(x.people.map((p) => [p.userId, p.efficiency]))))
+        .catch(() => setEff(new Map()));
       setToday(d.today);
       setError("");
     } catch (e) {
@@ -276,6 +283,8 @@ export default function ProductivityReport({ canSetTargets, filters, ready = tru
                   <th className={`${th} text-right`} title="Completion % x 60% + manager rating % x 40%. Task priority is not used. Click a score for the breakdown.">Overall Performance Score</th>
                   <th className={th}>Evaluation status</th>
                   <th className={`${th} text-right`} title="Working time recorded automatically while tasks were In Progress and the person was clocked in and not on a break. Tasks running at the same time are counted once. It is shown for information and never changes the score.">Task time</th>
+                  <th className={`${th} text-right`} title="Present days count fully and half days count 0.5, over the scheduled working days (leave, holidays and week-offs are not scheduled)">Attendance</th>
+                  <th className={`${th} text-right`} title="The owner's points: completed 20, ratings 25, completion time 20, attendance 10, partial 5, not completed 10, reverted 7, deleted 3. Click for the calculation.">Work efficiency</th>
                   <th className={`${th} text-right`}>Daily target</th>
                   <th className={th} title="Whether the manager has reviewed and saved this person's evaluation for these dates. A manager can adjust the score, status and productivity of the people who report to them; the calculated values are kept and every change is recorded.">Manager Evaluated</th>
                 </tr>
@@ -304,6 +313,12 @@ export default function ProductivityReport({ canSetTargets, filters, ready = tru
                       <td className="px-3 py-2.5">{p.weighted ? <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_CHIP[p.weighted.status]}`} title={p.weighted.provisional ? `${p.weighted.awaitingRating} completed ${p.weighted.awaitingRating === 1 ? "task is" : "tasks are"} waiting for a rating` : undefined}>{STATUS_LABEL[p.weighted.status]}{p.weighted.provisional ? ` (${p.weighted.awaitingRating} pending)` : ""}</span> : null}</td>
 
                       <td className="px-3 py-2.5 text-right tabular-nums text-slate-700" data-testid="task-time-cell">{p.trackedTasks ? durationShort(p.trackedSeconds ?? 0) : <span className="text-xs text-slate-400">Not tracked</span>}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-900" data-testid="attendance-cell">
+                        {(() => { const a = eff.get(p.userId)?.components.find((x) => x.key === "attendance"); return a && a.state === "SCORED" ? <span title={a.note}>{a.percent}%<span className="block text-xs font-normal text-slate-400">{a.numerator} of {a.denominator} days</span></span> : <span className="text-xs text-slate-400">—</span>; })()}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums" data-testid="efficiency-cell">
+                        {(() => { const e = eff.get(p.userId); const v = efficiencyCell(e); return v.tone === "none" ? <span className="text-xs text-slate-400">—</span> : <button type="button" onClick={(ev) => { ev.stopPropagation(); setEffFor(p.userId); }} title="Open the calculation" className="text-right font-semibold text-slate-900 hover:text-indigo-700 hover:underline">{v.text}{v.sub ? <span className="block text-xs font-normal text-slate-500">{v.sub}</span> : null}</button>; })()}
+                      </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">
                         {p.targetPerDay !== null ? (p.targetPerDay === 0 ? <span className="text-xs text-amber-700" title="A target of 0 is set, so no percentage can be calculated">0</span> : p.targetPerDay) : (
                           <span className="text-xs text-slate-400">Not set{canSetTargets && !self ? <button type="button" onClick={(e) => { e.stopPropagation(); document.getElementById("task-targets")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} className="ml-1 font-medium text-indigo-700 hover:underline">Set</button> : null}</span>
@@ -327,7 +342,7 @@ export default function ProductivityReport({ canSetTargets, filters, ready = tru
                     </tr>
                     {open === p.userId && (
                       <tr className="bg-slate-50/60">
-                        <td colSpan={12} className="space-y-4 px-6 py-4">
+                        <td colSpan={14} className="space-y-4 px-6 py-4">
                           {p.tasks && data && <PersonTasks userId={p.userId} from={data.from} to={data.to} hrQuery={hrQuery} summary={p.tasks} self={self} />}
                           <table className="w-full max-w-xl text-xs">
                             <thead><tr className="text-slate-400"><th className="py-1 text-left font-medium">Day</th><th className="py-1 text-right font-medium">Completed</th><th className="py-1 text-right font-medium">Target</th><th className="py-1 text-right font-medium">Productivity</th></tr></thead>
@@ -359,6 +374,10 @@ export default function ProductivityReport({ canSetTargets, filters, ready = tru
       {evalFor && data && (() => {
         const person = data.people.find((x) => x.userId === evalFor);
         return person ? <EvaluationModal person={person} from={data.from} to={data.to} canEdit={!self && me?.role === "MANAGER" && person.userId !== me.id} onClose={() => setEvalFor(null)} onSaved={() => { setEvalFor(null); void load(); }} /> : null;
+      })()}
+      {effFor && data && (() => {
+        const person = data.people.find((x) => x.userId === effFor), e = eff.get(effFor);
+        return person && e ? <EfficiencyBreakdown name={person.name} period={`${data.from} to ${data.to}`} eff={e} onClose={() => setEffFor(null)} /> : null;
       })()}
       {breakdown && data && (() => {
         const person = data.people.find((x) => x.userId === breakdown);

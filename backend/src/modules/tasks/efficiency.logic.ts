@@ -110,6 +110,11 @@ export type Efficiency = {
   lines: TaskLine[];
   deletions: (EfficiencyDeletion & { attributable: boolean })[];
   missing: string[]; // plain reasons the final is blank or provisional
+  /**
+   * The SAME points, counted only over the standards that have evidence (a standard with missing evidence is left out and named). It exists so a person is
+   * never shown as a blank when most of the picture is known. It is NOT the final: while `percent` is null this is the only figure and must be labelled "so far".
+   */
+  soFar: { percent: number; earned: number; outOf: number; leftOut: string[] } | null;
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -251,5 +256,6 @@ export function efficiencyIndex(input: EfficiencyInput): Efficiency {
     ratedTasks: rated.length, awaitingRating, averageRating, attributableDeletions: attributable,
     activeSeconds, expectedSeconds, attendanceRate: cAttendance.state === "SCORED" ? cAttendance.percent : null,
     components, lines, deletions: delRows, missing: [...missing, ...provisional],
+    soFar: eligible > 0 && weightSum > 0 ? { percent: r2((earned / weightSum) * 100), earned: r2(earned), outOf: weightSum, leftOut: components.filter((x) => x.state === "MISSING_EVIDENCE").map((x) => x.label) } : null,
   };
 }

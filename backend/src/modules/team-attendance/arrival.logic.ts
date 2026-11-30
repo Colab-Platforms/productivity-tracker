@@ -31,6 +31,11 @@ export function classifyArrival(at: Date, timezone: string, rules: ArrivalRules 
   return "HALF_DAY";
 }
 
+/** A late arrival by the owner's rule: the first check-in is after the Present limit (Late, or Half Day when later). Needs no shift: it is the same company-wide rule the calendar uses. */
+export function isLateArrival(at: Date, timezone: string, rules: ArrivalRules = ARRIVAL_RULES): boolean {
+  return classifyArrival(at, timezone, rules) !== "PRESENT";
+}
+
 /** Whole minutes after the Present limit (0 when on time). Shown as the late-arrival indicator. */
 export function minutesAfterLimit(at: Date, timezone: string, rules: ArrivalRules = ARRIVAL_RULES): number {
   return Math.max(0, localMinuteOfDay(at, timezone) - toMinutes(rules.presentUntil));

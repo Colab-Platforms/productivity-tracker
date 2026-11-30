@@ -611,7 +611,7 @@ export async function getEfficiency(viewerId: string, q: { from?: string; to?: s
     starsFor(rows),
     readEvidence(taskIds),
     deletedTasksFor(ids, startUtc, endUtc, fromIso, toIso),
-    attendanceFor(ids, fromIso, toIso),
+    attendanceFor(ids, fromIso, toIso, today),
   ]);
   const byUser = new Map<string, EfficiencyTask[]>();
   for (const r of rows) {
@@ -652,7 +652,17 @@ async function deletedTasksFor(userIds: string[], _s: Date, _e: Date, fromIso: s
 }
 
 /** Credited and scheduled days from the one attendance engine (never recalculated here). Present = 1, half day = 0.5; absent counts as scheduled. */
-async function attendanceFor(userIds: string[], fromIso: string, toIso: string) {
+// A day that is still RUNNING (today, clocked in, not clocked out) is not judged on the hours worked so far: it counts as present, exactly as the Attendance
+// report shows it, so the two screens agree. It is judged on the hours once the day is over.
+export function creditOfDay(day: { status: string; date: string; loginAt: string | null; logoutAt: string | null }, todayIso: string): { scheduled: number; credit: number } {
+  if (day.date === todayIso && day.loginAt && !day.logoutAt && (day.status === "ABSENT" || day.status === "HALF_DAY")) return { scheduled: 1, credit: 1 };
+  if (day.status === "PRESENT") return { scheduled: 1, credit: 1 };
+  if (day.status === "HALF_DAY") return { scheduled: 1, credit: 0.5 };
+  if (day.status === "ABSENT") return { scheduled: 1, credit: 0 };
+  return { scheduled: 0, credit: 0 };
+}
+
+async function attendanceFor(userIds: string[], fromIso: string, toIso: string, todayIso: string) {
   const out = new Map<string, { scheduledDays: number; creditDays: number }>();
   const months: { y: number; m: number }[] = [];
   for (let d = new Date(`${fromIso.slice(0, 7)}-01T00:00:00Z`); d.toISOString().slice(0, 10) <= toIso; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) months.push({ y: d.getUTCFullYear(), m: d.getUTCMonth() + 1 });
@@ -662,9 +672,9 @@ async function attendanceFor(userIds: string[], fromIso: string, toIso: string) 
       const cur = out.get(person.userId) ?? { scheduledDays: 0, creditDays: 0 };
       for (const day of person.days) {
         if (day.date < fromIso || day.date > toIso) continue;
-        if (day.status === "PRESENT") { cur.scheduledDays += 1; cur.creditDays += 1; }
-        else if (day.status === "HALF_DAY") { cur.scheduledDays += 1; cur.creditDays += 0.5; }
-        else if (day.status === "ABSENT") cur.scheduledDays += 1;
+        const x = creditOfDay(day, todayIso);
+        cur.scheduledDays += x.scheduled;
+        cur.creditDays += x.credit;
       }
       out.set(person.userId, cur);
     }

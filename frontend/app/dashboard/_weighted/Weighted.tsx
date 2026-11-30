@@ -25,6 +25,9 @@ export type Weighted = {
   ratingPercent: number | null;
   ratingContribution: number | null;
   notScored: { waitingForApproval: number; rejected: number };
+  /** every completed task is the manager's own self-managed work: nobody evaluates it, the score is the completion alone */
+  ratingNotApplicable?: boolean;
+  selfManagedTasks?: number;
 };
 
 export const STATUS_LABEL: Record<PerformanceStatus, string> = { NO_TASKS: "No tasks", AWAITING_EVALUATION: "Awaiting evaluation", PROVISIONAL: "Provisional", FINAL: "Final" };
@@ -41,7 +44,7 @@ export function pctText(w: Pick<Weighted, "percent" | "status"> | null | undefin
   return w.percent !== null ? `${w.percent}%` : w.status === "AWAITING_EVALUATION" ? "Awaiting evaluation" : "N/A";
 }
 /** The sample size written beside a score: "(1 task)" / "(12 tasks)". */
-export const sampleText = (w: Pick<Weighted, "tasks"> | null | undefined): string => (!w ? "" : `(${w.tasks} ${w.tasks === 1 ? "task" : "tasks"})`);
+export const sampleText = (w: Pick<Weighted, "tasks" | "ratingNotApplicable"> | null | undefined): string => (!w ? "" : `(${w.tasks} ${w.tasks === 1 ? "task" : "tasks"}${w.ratingNotApplicable ? " · own tasks, not rated" : ""})`);
 /** "84% (12 tasks)", with "provisional" when some ratings are still outstanding. */
 export function scoreText(w: Weighted | null | undefined): string {
   if (!w) return "N/A";
@@ -62,6 +65,7 @@ export function WeightedNote({ w }: { w: Weighted | null | undefined }) {
     <p className="text-xs text-slate-500">
       {w.status === "NO_TASKS" ? "No approved tasks to score yet" : `${completedText(w)}${w.completionPercent !== null ? ` · completion ${w.completionPercent}%` : ""}${w.averageRating !== null ? ` · average rating ${w.averageRating}/5 (${w.ratedTasks} rated)` : ""}`}
       {w.awaitingRating > 0 ? ` · ${w.awaitingRating} awaiting evaluation` : ""}
+      {w.ratingNotApplicable ? " · your own self-managed tasks are not rated by anyone, so the score is the completion alone" : ""}
       {w.partial ? ` · ${w.partial} partly done (not completed)` : ""}
       {w.completedAfterCutoff ? ` · ${w.completedAfterCutoff} finished after this period` : ""}
       {waiting ? ` · ${waiting} waiting for approval (not scored)` : ""}
@@ -79,8 +83,8 @@ export function FormulaLines({ w }: { w: Weighted }) {
       <div className="flex justify-between gap-3"><dt className="text-slate-500">Eligible tasks</dt><dd className="tabular-nums text-slate-900">{w.tasks}</dd></div>
       <div className="flex justify-between gap-3"><dt className="text-slate-500">Completed tasks</dt><dd className="tabular-nums text-slate-900">{w.completed}</dd></div>
       <div className="flex justify-between gap-3"><dt className="text-slate-500">Completion %</dt><dd className="tabular-nums text-slate-900">{w.completionPercent}%</dd></div>
-      <div className="flex justify-between gap-3"><dt className="text-slate-500">Contribution (× 0.60)</dt><dd className="tabular-nums font-medium text-slate-900">{w.completionContribution}</dd></div>
-      <div className="sm:col-span-2 mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Manager evaluation (40%)</div>
+      <div className="flex justify-between gap-3"><dt className="text-slate-500">{w.ratingNotApplicable ? "Contribution (the whole score)" : "Contribution (× 0.60)"}</dt><dd className="tabular-nums font-medium text-slate-900">{w.completionContribution}</dd></div>
+      <div className="sm:col-span-2 mt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{w.ratingNotApplicable ? "Manager evaluation: not applicable (own self-managed tasks are not rated)" : "Manager evaluation (40%)"}</div>
       <div className="flex justify-between gap-3"><dt className="text-slate-500">Rated tasks</dt><dd className="tabular-nums text-slate-900">{w.ratedTasks}{w.awaitingRating > 0 ? ` (${w.awaitingRating} pending evaluation)` : ""}</dd></div>
       <div className="flex justify-between gap-3"><dt className="text-slate-500">Average rating</dt><dd className="tabular-nums text-slate-900">{w.averageRating === null ? "Awaiting evaluation" : `${w.averageRating} / 5`}</dd></div>
       <div className="flex justify-between gap-3"><dt className="text-slate-500">Rating %</dt><dd className="tabular-nums text-slate-900">{w.ratingPercent === null ? "—" : `${w.ratingPercent}%`}</dd></div>

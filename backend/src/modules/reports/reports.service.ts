@@ -27,7 +27,9 @@ import { accessFor, scopeWhere } from "../../lib/companyAccess.js";
 import { onlyPinnedCompany } from "../../lib/deployment.js";
 import { visibleUserIds } from "../tracker/tracker.service.js";
 import { huddleSecondsByDay } from "../meetings/participation.service.js";
-import { awayOf } from "../tracker/activityClass.js";
+import { awayOf, freshProductiveSeconds } from "../tracker/activityClass.js";
+import { isLateArrival } from "../team-attendance/arrival.logic.js";
+import { selfManagedTaskIdsOf } from "../tasks/tasks.self.js";
 import { platformToday, parseIsoDay, zonedToUtc } from "../../lib/dates.js";
 import { activeTasks } from "../tasks/tasks.deleted.js";
 import { adjustmentsFor, overlayWeighted } from "../tasks/evaluation.adjust.js";
@@ -187,9 +189,11 @@ export async function getTeamReport(
           userId: true,
           date: true,
           status: true,
+          loginAt: true,
           logoutAt: true,
           productiveSeconds: true,
           breakSeconds: true,
+          user: { select: { platform: { select: { timezone: true } } } },
           // the rows themselves: Break and Washroom are worked out from them, for old and new days alike
           breaks: { select: { breakType: true, reason: true, startedAt: true, endedAt: true, correctedDurationSeconds: true } },
           meetingSeconds: true,
@@ -457,28 +461,32 @@ export async function getTeamReport(
     const person = byPerson.get(s.userId);
     const b = bucket(bucketKey(s.date, groupBy));
     const away = awayOf(s, nowDate);
+    // a session still running is worked out live (its stored figure is only as fresh as its last write); a finished one keeps its recorded figure
+    const productive = freshProductiveSeconds(s, nowDate);
+    // late by the owner's arrival rule (first clock-in after 09:45, company time): needs no personal shift, so it holds for everyone
+    const lateToday = isLateArrival(s.loginAt, s.user?.platform?.timezone ?? "Asia/Kolkata");
 
     if (person) {
       person.daysPresent += 1;
-      person.productiveSeconds += s.productiveSeconds;
+      person.productiveSeconds += productive;
       person.huddleSeconds += huddleMap.get(`${s.userId}|${toKey(s.date)}`) ?? 0;
       person.breakSeconds += away.breakSeconds;
       person.washroomSeconds += away.washroomSeconds;
       person.meetingSeconds += s.meetingSeconds;
       person.lateMinutes += s.lateByMinutes;
-      if (s.wasLateLogin) person.lateDays += 1;
+      if (lateToday) person.lateDays += 1;
       if (s.autoClosed) person.autoClosedDays += 1;
     }
 
     b.daysPresent += 1;
     if (!managerIds.has(s.userId)) {
       b.huddleSeconds += huddleMap.get(`${s.userId}|${toKey(s.date)}`) ?? 0;
-      b.productiveSeconds += s.productiveSeconds;
+      b.productiveSeconds += productive;
       b.breakSeconds += away.breakSeconds;
       b.washroomSeconds += away.washroomSeconds;
       b.meetingSeconds += s.meetingSeconds;
     }
-    if (s.wasLateLogin) b.lateDays += 1;
+    if (lateToday) b.lateDays += 1;
     b.peopleSeen.add(s.userId);
   }
 
@@ -488,7 +496,9 @@ export async function getTeamReport(
   for (const t of tasks) { const l = tasksOf.get(t.userId) ?? []; l.push(t); tasksOf.set(t.userId, l); }
   const stars = await starsFor(tasks); // the managers' star ratings (batched)
   // the weighted score needs each task's stars (a completed task earns weight x stars / 5)
-  const rateAll = (list: typeof tasks) => list.map((t) => ({ ...t, rating: stars.get(t.id) ?? null }));
+  // a manager's own self-managed tasks are never rated by anyone: they must not read as "awaiting evaluation"
+  const selfTaskIds = new Set(await selfManagedTaskIdsOf(userIds));
+  const rateAll = (list: typeof tasks) => list.map((t) => ({ ...t, rating: stars.get(t.id) ?? null, selfManaged: selfTaskIds.has(t.id) }));
   // As-of cutoff of this report: the end of its last day in the company's time zone (a task finished after it is unfinished in this report).
   const scoreCutoff = zonedToUtc(new Date(to.getTime() + 86400000).toISOString().slice(0, 10), "00:00", viewer.platform?.timezone ?? "Asia/Kolkata");
   for (const t of tasks) {

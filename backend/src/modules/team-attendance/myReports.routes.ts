@@ -60,4 +60,13 @@ router.get("/productivity/person", async (req, res) => {
   }
 });
 
+// The signed-in person's own Work efficiency (points, standards and the figures behind them). No userId is read from the request.
+router.get("/efficiency", async (req, res) => {
+  try {
+    res.json(await productivity.getEfficiency(req.user!.userId, { from: text(req.query.from), to: text(req.query.to), self: true }));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
 export default router;

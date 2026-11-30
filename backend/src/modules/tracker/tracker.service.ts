@@ -10,8 +10,9 @@ import { cleanRemark, lateRemarksReady, LateRemarkRequired, remarksBySession } f
 import { huddleSecondsByDay } from "../meetings/participation.service.js";
 import { starsFor } from "../tasks/tasks.rating.js";
 import { creditOf } from "../tasks/tasks.rating.logic.js";
-import { calendarStatus, minutesAfterLimit } from "../team-attendance/arrival.logic.js";
-import { DISCUSSION_PREFIX, REMARK_MAX, REMARK_MIN, awayOf, awayRows, isCountedBreak, isDiscussion, isWashroom, recordedRowSeconds, splitAwayTime } from "./activityClass.js";
+import { calendarStatus, isLateArrival, minutesAfterLimit } from "../team-attendance/arrival.logic.js";
+import { selfManagedTaskIdsOf } from "../tasks/tasks.self.js";
+import { DISCUSSION_PREFIX, REMARK_MAX, REMARK_MIN, awayOf, freshProductiveSeconds, awayRows, isCountedBreak, isDiscussion, isWashroom, recordedRowSeconds, splitAwayTime } from "./activityClass.js";
 import { activeTasks } from "../tasks/tasks.deleted.js";
 import { adjustmentsFor, overlayWeighted } from "../tasks/evaluation.adjust.js";
 
@@ -929,7 +930,10 @@ export async function getHistory(userId: string, fromStr?: string, toStr?: strin
 
   // The manager's star ratings. Same scale the Daily Tasks page uses (stars / 5), so a day's score reads identically in both places.
   const stars = await starsFor(tasks);
-  const rateAll = (list: typeof tasks) => list.map((t) => ({ ...t, rating: stars.get(t.id) ?? null }));
+  // A manager's own self-managed tasks are never rated by anyone, so they must not read as "awaiting evaluation" (see weightedPerformance).
+  const selfIds = new Set(await selfManagedTaskIdsOf([userId]));
+  const rateAll = (list: typeof tasks) => list.map((t) => ({ ...t, rating: stars.get(t.id) ?? null, selfManaged: selfIds.has(t.id) }));
+  const nowForDay = new Date();
   // each day is scored as of the end of that day in the company's time zone; the whole range as of the end of its last day
   const cutoffOf = (dayIso: string) => zonedToUtc(new Date(Date.parse(dayIso) + 86400000).toISOString().slice(0, 10), "00:00", ctx.timezone);
 
@@ -973,7 +977,8 @@ export async function getHistory(userId: string, fromStr?: string, toStr?: strin
       loginAt: s.loginAt,
       logoutAt: s.logoutAt,
       status: s.status,
-      productiveSeconds: s.productiveSeconds,
+      // a session still running is worked out live (its stored figure is only as fresh as its last write); a finished one keeps its recorded figure
+      productiveSeconds: freshProductiveSeconds(s, nowForDay),
       breakSeconds: awayOf(s, new Date()).breakSeconds,
       // What the timer recorded for the same breaks, before any Admin correction. Differs from breakSeconds only on a corrected day.
       breakRecordedSeconds: s.breaks.filter((b) => isCountedBreak(b)).reduce((n, b) => n + recordedRowSeconds(b, new Date()), 0),
@@ -987,6 +992,8 @@ export async function getHistory(userId: string, fromStr?: string, toStr?: strin
       meetingCount: s.meetings.filter((m) => m.approvalStatus === "APPROVED").length,
       wasLateLogin: s.wasLateLogin,
       lateByMinutes: s.lateByMinutes,
+      // late by the owner's arrival rule (first clock-in after 09:45, company time): needs no personal shift, so it works for everyone
+      lateByArrival: isLateArrival(s.loginAt, ctx.timezone),
       lateRemark: remarkOf.get(s.id) ?? null,
       // Arrival against the 09:45 / 10:15 rule (a view only, the existing late fields are unchanged)
       arrival: (() => { const c = calendarStatus({ engineStatus: "PRESENT", loginAt: s.loginAt, isToday: false, timezone: ctx.timezone }); return c === "PRESENT" ? "ON_TIME" : c; })(),
@@ -1019,7 +1026,7 @@ export async function getHistory(userId: string, fromStr?: string, toStr?: strin
       weighted: overlayWeighted(weightedPerformance(rateAll(tasks), { cutoff: cutoffOf(key(to)) }), (await adjustmentsFor([userId], key(from), key(to))).get(userId)),
       daysWorked: worked.length,
       daysOnLeave: rows.filter((r) => r.onLeave).length,
-      daysLate: worked.filter((r) => r.wasLateLogin).length,
+      daysLate: worked.filter((r) => r.lateByArrival).length,
       totalProductive,
       avgProductive: worked.length
         ? Math.round(totalProductive / worked.length)

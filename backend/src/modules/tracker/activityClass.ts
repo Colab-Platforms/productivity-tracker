@@ -82,3 +82,18 @@ export function awayOf(
   // With no rows at all the stored column is the only record there is, so it is used as is.
   return s.breaks && s.breaks.length > 0 ? splitAwayTime(s.breaks, now) : { breakSeconds: s.breakSeconds, washroomSeconds: 0, discussionSeconds: 0 };
 }
+
+/**
+ * Productive time of a session as of `now`. A FINISHED session keeps the figure recorded when it closed (recompute-on-write). A session that is still RUNNING
+ * (no clock-out) has only the figure from its last write, which is stale, so it is worked out the same way recompute does: time on site minus break and
+ * washroom rows. Used by every screen that lists today's running day, so none of them shows less than was actually worked.
+ */
+export function freshProductiveSeconds(
+  s: { status: unknown; loginAt: Date; logoutAt: Date | null; productiveSeconds: number; breakSeconds: number; breaks?: BreakLike[] },
+  now: Date
+): number {
+  if (s.logoutAt || String(s.status) !== "ACTIVE") return s.productiveSeconds;
+  const elapsed = Math.max(0, Math.floor((now.getTime() - s.loginAt.getTime()) / 1000));
+  const a = awayOf(s, now);
+  return Math.max(0, elapsed - a.breakSeconds - a.washroomSeconds);
+}
