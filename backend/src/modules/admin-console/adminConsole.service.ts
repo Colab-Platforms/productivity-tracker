@@ -1,7 +1,7 @@
 import { prisma } from "../../lib/prisma.js";
 import { leftStatuses } from "../../lib/userStatus.js";
 import { NOT_ADMIN } from "../../lib/tracked.js";
-import { accessFor, scopeWhere } from "../../lib/companyAccess.js";
+import { accessFor, groupAdminIds, scopeWhere } from "../../lib/companyAccess.js";
 import { platformToday } from "../../lib/dates.js";
 import { getAttendanceCalendar } from "../team-attendance/attendanceCalendar.service.js";
 import { overview as leaveOverview } from "../leave/leave.service.js";
@@ -52,7 +52,8 @@ export async function overview(adminId: string) {
     .filter((p) => String(p.role) === "MANAGER")
     .map((m) => ({ id: m.id, name: `${m.firstName} ${m.lastName}`.trim(), employeeCode: m.employeeCode, employees: people.filter((p) => String(p.role) === "EMPLOYEE" && p.reportsTo?.id === m.id).length }))
     .sort((a, b) => b.employees - a.employees);
-  const unmapped = people.filter((p) => needsManualMapping({ role: String(p.role), status: String(p.status) }, p.reportsTo ? { role: String(p.reportsTo.role), status: String(p.reportsTo.status) } : null)).length;
+  const groupIds = new Set(await groupAdminIds());
+  const unmapped = people.filter((p) => needsManualMapping({ role: String(p.role), status: String(p.status) }, p.reportsTo ? { role: String(p.reportsTo.role), status: String(p.reportsTo.status), groupAdmin: groupIds.has(p.reportsTo.id) } : null)).length;
 
   // ---- attendance: today's counts and the last 7 days (the calendar's own classification)
   const todayIso = iso(today);

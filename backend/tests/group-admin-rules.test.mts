@@ -1,0 +1,27 @@
+// The pure reporting rule with company-wide Admins, and the frontend tree rules that mirror it.
+import { reportingError, needsManualMapping } from "../src/modules/admin/hierarchy.logic.js";
+import { issueOf, candidatesFor, type OrgPerson } from "../../frontend/app/dashboard/_hierarchy/orgTree.js";
+let pass = 0, fail = 0;
+const ok = (n: string, c: boolean, x?: unknown) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (c ? "" : "  -> " + JSON.stringify(x))); };
+const emp = { id: "e", role: "EMPLOYEE", platformId: "A" }, mgr = { id: "m", role: "MANAGER", platformId: "A" };
+const boss = (role: string, platformId: string, groupAdmin?: boolean) => ({ id: "b", role, status: "ACTIVE", platformId, groupAdmin });
+ok("employee -> Manager of the same company: fine", reportingError(emp, boss("MANAGER", "A")) === null);
+ok("employee -> company-wide Admin of ANOTHER company (create, same-company rule on): fine", reportingError(emp, boss("ADMIN", "B", true)) === null);
+ok("employee -> company-wide Admin (editor, any company): fine", reportingError(emp, boss("ADMIN", "B", true), { anyCompany: true }) === null);
+ok("employee -> REGULAR Admin: still refused", reportingError(emp, boss("ADMIN", "A", false), { anyCompany: true }) === "MANAGER_WRONG_ROLE");
+ok("employee -> regular Admin of another company on create: still refused", reportingError(emp, boss("ADMIN", "B", false)) === "BAD_MANAGER");
+ok("employee -> Manager of another company on create: still refused (same-company rule)", reportingError(emp, boss("MANAGER", "B")) === "BAD_MANAGER");
+ok("employee -> HR: still refused", reportingError(emp, boss("HR", "A", true)) === "MANAGER_WRONG_ROLE");
+ok("a company-wide Admin who has LEFT is refused", reportingError(emp, { ...boss("ADMIN", "A", true), status: "TERMINATED" }) === "BAD_MANAGER");
+ok("manager -> company-wide Admin: fine; manager -> Manager still refused", reportingError(mgr, boss("ADMIN", "B", true)) === null && reportingError(mgr, boss("MANAGER", "A")) === "MANAGER_WRONG_ROLE");
+ok("an Admin still reports to nobody", reportingError({ id: "a", role: "ADMIN", platformId: "A" }, boss("ADMIN", "A", true)) === "ADMIN_TOP_LEVEL");
+ok("not flagged as needing mapping when the boss is a company-wide Admin", needsManualMapping({ role: "EMPLOYEE", status: "ACTIVE" }, { role: "ADMIN", status: "ACTIVE", groupAdmin: true }) === false);
+ok("flagged for a regular Admin", needsManualMapping({ role: "EMPLOYEE", status: "ACTIVE" }, { role: "ADMIN", status: "ACTIVE" }) === true);
+const P = (id: string, role: string, extra: Partial<OrgPerson> = {}): OrgPerson => ({ id, name: id, employeeCode: id, role, status: "ACTIVE", designation: null, reportsTo: null, teams: [], ...extra });
+const g = P("G", "ADMIN", { groupAdmin: true }), n = P("N", "ADMIN"), m = P("M", "MANAGER"), e = P("E", "EMPLOYEE", { reportsTo: { id: "G", name: "G" } });
+const byId = new Map([g, n, m, e].map((x) => [x.id, x]));
+ok("tree: an employee under a company-wide Admin has no issue", issueOf(e, byId) === null);
+ok("tree: under a regular Admin it is still flagged", issueOf({ ...e, reportsTo: { id: "N", name: "N" } }, byId)?.kind === "WRONG_ROLE");
+const cand = candidatesFor(P("X", "EMPLOYEE"), [g, n, m]).map((x) => x.id).sort().join();
+ok("tree: the company-wide Admin and the Manager are choosable for an employee, the regular Admin is not", cand === "G,M", cand);
+console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

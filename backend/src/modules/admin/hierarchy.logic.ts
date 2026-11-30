@@ -7,7 +7,8 @@
 //
 // Nothing here knows any names: who is mapped to whom is data on each person ("reports to"), configured by Admin/HR.
 
-export type ReportingCandidate = { id: string; role: string; status: string; platformId: string };
+// groupAdmin = an Admin with company-wide access (all-companies grant): such an Admin may be the reporting manager of anyone, in any company.
+export type ReportingCandidate = { id: string; role: string; status: string; platformId: string; groupAdmin?: boolean };
 
 /** The role the person's reporting line must point to, or null when none is required. */
 export function requiredBossRole(subjectRole: string): "MANAGER" | "ADMIN" | null {
@@ -32,18 +33,20 @@ export function reportingError(subject: { id: string; role: string; platformId: 
   if (!boss) return "BAD_MANAGER";
   if (boss.id === subject.id) return "BAD_MANAGER";
   if (subject.role === "ADMIN") return "ADMIN_TOP_LEVEL";
-  if (!opts.anyCompany && boss.platformId !== subject.platformId) return "BAD_MANAGER";
+  const group = boss.role === "ADMIN" && boss.groupAdmin === true;
+  if (!opts.anyCompany && boss.platformId !== subject.platformId && !group) return "BAD_MANAGER";
   if (isGone(boss.status)) return "BAD_MANAGER";
   const need = requiredBossRole(subject.role);
-  if (need) return boss.role === need ? null : "MANAGER_WRONG_ROLE";
+  if (need) return boss.role === need || (subject.role === "EMPLOYEE" && group) ? null : "MANAGER_WRONG_ROLE";
   return boss.role === "MANAGER" || boss.role === "ADMIN" ? null : "MANAGER_WRONG_ROLE";
 }
 
 /** A person who needs a reporting line but has none that fits (used to list people HR must configure by hand). */
-export function needsManualMapping(subject: { role: string; status: string }, boss: { role: string; status: string } | null): boolean {
+export function needsManualMapping(subject: { role: string; status: string }, boss: { role: string; status: string; groupAdmin?: boolean } | null): boolean {
   if (isGone(subject.status)) return false;
   const need = requiredBossRole(subject.role);
   if (!need) return false;
   if (!boss) return true;
+  if (subject.role === "EMPLOYEE" && boss.role === "ADMIN" && boss.groupAdmin === true) return isGone(boss.status);
   return boss.role !== need || isGone(boss.status);
 }

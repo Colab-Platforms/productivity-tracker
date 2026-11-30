@@ -83,3 +83,20 @@ export async function deciderIdsForCompany(platformId: string, exceptUserId?: st
   });
   return rows.map((r) => r.id);
 }
+
+/**
+ * The ACTIVE Admins with company-wide access (an all-companies grant, or an owner code): "group Admins". They may be a reporting manager across companies.
+ * A deployment pinned to one company has none (cross-company reach is switched off there). Read from the database on every call.
+ */
+export async function groupAdminIds(): Promise<string[]> {
+  if (await getPinnedCompany()) return [];
+  const owners = ownerCodes();
+  const granted = (await companyAccessReady()) ? await prisma.companyAccess.findMany({ where: { platformId: null }, select: { userId: true } }) : [];
+  const ids = granted.map((g) => g.userId);
+  if (ids.length === 0 && owners.length === 0) return [];
+  const rows = await prisma.user.findMany({
+    where: { role: "ADMIN", status: "ACTIVE", OR: [...(ids.length ? [{ id: { in: ids } }] : []), ...(owners.length ? [{ employeeCode: { in: owners } }] : [])] },
+    select: { id: true },
+  });
+  return rows.map((r) => r.id);
+}

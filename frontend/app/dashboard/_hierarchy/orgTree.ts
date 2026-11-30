@@ -20,6 +20,8 @@ export type OrgPerson = {
   reportsTo: { id: string; name: string } | null;
   teams: { id: string; name: string }[];
   photoAt?: string | null;
+  /** an Admin with company-wide access: may be the reporting manager of anyone, in any company */
+  groupAdmin?: boolean;
 };
 
 /** Who is part of the picture: working people. Candidates, suspended and exited accounts are not placed anywhere in the tree. */
@@ -48,7 +50,7 @@ export function issueOf(p: OrgPerson, byId: Map<string, OrgPerson>): Issue | nul
   const boss = byId.get(p.reportsTo.id);
   if (!boss) return { kind: "BOSS_UNKNOWN", text: `Reports to ${p.reportsTo.name}, who is outside the people you can see` };
   if (!isLive(boss)) return { kind: "BOSS_INACTIVE", text: `Reports to ${boss.name}, who is ${boss.status === "SUSPENDED" ? "suspended" : boss.status === "TERMINATED" ? "terminated" : boss.status === "ABSCONDED" ? "absconded" : "no longer active"}` };
-  if (boss.role !== need) return { kind: "WRONG_ROLE", text: `Reports to ${boss.name} (${boss.role === "ADMIN" ? "Admin" : boss.role === "MANAGER" ? "Manager" : boss.role === "HR" ? "HR" : "Employee"}); ${p.role === "EMPLOYEE" ? "an employee" : "a Manager"} should report to ${ROLE_WORD[need]}` };
+  if (boss.role !== need && !(p.role === "EMPLOYEE" && boss.role === "ADMIN" && boss.groupAdmin)) return { kind: "WRONG_ROLE", text: `Reports to ${boss.name} (${boss.role === "ADMIN" ? "Admin" : boss.role === "MANAGER" ? "Manager" : boss.role === "HR" ? "HR" : "Employee"}); ${p.role === "EMPLOYEE" ? "an employee" : "a Manager"} should report to ${ROLE_WORD[need]}` };
   return null;
 }
 
@@ -133,7 +135,7 @@ export function candidatesFor(person: OrgPerson, people: OrgPerson[]): OrgPerson
   const below = descendantsOf(person.id, people);
   // HR has no required kind: a Manager or an Admin, as on the server
   return people
-    .filter((b) => b.status === "ACTIVE" && b.id !== person.id && !below.has(b.id) && (need ? b.role === need : b.role === "MANAGER" || b.role === "ADMIN"))
+    .filter((b) => b.status === "ACTIVE" && b.id !== person.id && !below.has(b.id) && (need ? b.role === need || (person.role === "EMPLOYEE" && b.role === "ADMIN" && b.groupAdmin === true) : b.role === "MANAGER" || b.role === "ADMIN"))
     .sort(byName);
 }
 

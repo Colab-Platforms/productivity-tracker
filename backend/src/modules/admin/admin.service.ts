@@ -23,7 +23,7 @@ import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../lib/prisma.js";
 import { parseIsoDay } from "../../lib/dates.js";
 import { getPinnedCompany } from "../../lib/deployment.js";
-import { accessFor, assertCompany, scopeWhere } from "../../lib/companyAccess.js";
+import { accessFor, assertCompany, groupAdminIds, scopeWhere } from "../../lib/companyAccess.js";
 import { allocateEmployeeCode } from "./employeeCode.js";
 import { photoStamps } from "../photos/photos.service.js";
 import { sendWelcome } from "../onboarding/onboarding.mail.js";
@@ -314,8 +314,10 @@ export async function listUsers(viewerId: string, filters: UserListFilters = {})
   });
 
   const stamps = await photoStamps(users.map((u) => u.id));
+  const groupAdmins = new Set(await groupAdminIds());
   return users.map((u) => ({
     id: u.id,
+    groupAdmin: groupAdmins.has(u.id),
     photoAt: stamps.get(u.id) ?? null,
     name: `${u.firstName} ${u.lastName}`.trim(),
     firstName: u.firstName,
@@ -401,7 +403,7 @@ export async function createUser(
   // The reporting line must follow the organization rule (employee -> a Manager, manager -> an Admin), in the same company.
   if (data.reportsToId) {
     const boss = await prisma.user.findUnique({ where: { id: data.reportsToId }, select: { id: true, role: true, status: true, platformId: true } });
-    const bad = reportingError({ id: "new", role, platformId: targetPlatformId }, boss ? { id: boss.id, role: String(boss.role), status: String(boss.status), platformId: boss.platformId } : null);
+    const bad = reportingError({ id: "new", role, platformId: targetPlatformId }, boss ? { id: boss.id, role: String(boss.role), status: String(boss.status), platformId: boss.platformId, groupAdmin: (await groupAdminIds()).includes(boss.id) } : null);
     if (bad) throw new Error(bad);
   }
 

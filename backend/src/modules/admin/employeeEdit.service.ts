@@ -3,7 +3,7 @@ import { linksReady, linkedManagerIdsOf } from "../../lib/reportingLinks.js";
 import { reportingError } from "./hierarchy.logic.js";
 import { parseIsoDay } from "../../lib/dates.js";
 import { auditNote, changedFields } from "../../lib/auditContext.js";
-import { accessFor, assertCompany, scopeWhere, type Access } from "../../lib/companyAccess.js";
+import { accessFor, assertCompany, groupAdminIds, scopeWhere, type Access } from "../../lib/companyAccess.js";
 import { visibleCompanies } from "../../lib/companyAccess.logic.js";
 import { photoStamps } from "../photos/photos.service.js";
 import { ASSIGNABLE_STATUSES, ALL_STATUSES, isLeftStatus, statusReady } from "../../lib/userStatus.js";
@@ -171,7 +171,7 @@ export async function updateEmployee(viewerId: string, userId: string, data: Edi
         if (next === userId) throw new Error("BAD_MANAGER");
         const m = await prisma.user.findUnique({ where: { id: next }, select: { id: true, platformId: true, role: true, status: true } });
         // Employee -> a Manager, Manager -> an Admin (HR/Admin: a Manager or Admin as before); same company, active, never themselves.
-        const bad = reportingError({ id: userId, role: String(current.role), platformId: current.platformId }, m ? { id: m.id, role: String(m.role), status: String(m.status), platformId: m.platformId } : null, { anyCompany: true });
+        const bad = reportingError({ id: userId, role: String(current.role), platformId: current.platformId }, m ? { id: m.id, role: String(m.role), status: String(m.status), platformId: m.platformId, groupAdmin: (await groupAdminIds()).includes(m.id) } : null, { anyCompany: true });
         if (bad) throw new Error(bad);
         if (await reachesPerson(next, userId)) throw new Error("MANAGER_CYCLE");
       }
@@ -253,12 +253,14 @@ export async function updateEmployee(viewerId: string, userId: string, data: Edi
 export async function dropdownsFor(viewerId: string, platformId: string) {
   const access = await accessFor(viewerId);
   assertCompany(access, platformId);
+  const groupIds = await groupAdminIds();
   const [teams, designations, managers, shifts] = await Promise.all([
     prisma.team.findMany({ where: { platformId, isActive: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     designationList(platformId),
     prisma.user.findMany({
-      where: { platformId, role: { in: ["MANAGER", "ADMIN"] }, status: { in: ["ACTIVE", "INVITED"] } },
-      select: { id: true, firstName: true, lastName: true, employeeCode: true, role: true },
+      // the company's own Managers and Admins, PLUS every Admin with company-wide access (selectable for anyone, whatever company they sit in)
+      where: { role: { in: ["MANAGER", "ADMIN"] }, status: { in: ["ACTIVE", "INVITED"] }, OR: [{ platformId }, ...(groupIds.length ? [{ id: { in: groupIds } }] : [])] },
+      select: { id: true, firstName: true, lastName: true, employeeCode: true, role: true, platformId: true, platform: { select: { name: true } } },
       orderBy: [{ firstName: "asc" }],
     }),
     prisma.shift.findMany({ where: { platformId, isActive: true }, select: { id: true, name: true, startTime: true, endTime: true }, orderBy: { name: "asc" } }),
@@ -266,7 +268,7 @@ export async function dropdownsFor(viewerId: string, platformId: string) {
   return {
     departments: teams,
     designations,
-    managers: managers.map((m) => ({ id: m.id, name: `${m.firstName} ${m.lastName}`.trim(), employeeCode: m.employeeCode, role: m.role })),
+    managers: managers.map((m) => ({ id: m.id, name: `${m.firstName} ${m.lastName}`.trim(), employeeCode: m.employeeCode, role: m.role, groupAdmin: groupIds.includes(m.id), company: m.platformId === platformId ? null : m.platform?.name ?? null })),
     shifts,
     statuses: ASSIGNABLE_STATUSES.map((s) => s),
     employeeTypes: EMPLOYMENT_TYPES.map((t) => t),

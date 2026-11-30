@@ -4,7 +4,7 @@ import { narrowIds } from "../hr-filters/hrFilters.service.js";
 import type { HrFilters } from "../hr-filters/hrFilters.logic.js";
 import { parseIsoDay, platformToday } from "../../lib/dates.js";
 import { auditNote } from "../../lib/auditContext.js";
-import { accessFor, deciderIdsForCompany, scopeWhere, type Access } from "../../lib/companyAccess.js";
+import { accessFor, deciderIdsForCompany, groupAdminIds, scopeWhere, type Access } from "../../lib/companyAccess.js";
 import { notifyUsers } from "../../lib/notify.js";
 import { assertCanHoldStep, claimStep, gateForHr, rowsForManager, startStep, stepViews } from "../approvals/managerStep.js";
 import { getPinnedCompany } from "../../lib/deployment.js";
@@ -342,7 +342,8 @@ export async function overview(userId: string) {
     out.managers = managers
       .map((m) => ({ id: m.id, name: `${m.firstName} ${m.lastName}`.trim(), employeeCode: m.employeeCode, employees: people.filter((p) => String(p.role) === "EMPLOYEE" && p.reportsTo?.id === m.id).length }))
       .sort((a, b) => b.employees - a.employees);
-    const unmapped = people.filter((p) => needsManualMapping({ role: String(p.role), status: String(p.status) }, p.reportsTo ? { role: String(p.reportsTo.role), status: String(p.reportsTo.status) } : null));
+    const groupIds = new Set(await groupAdminIds());
+    const unmapped = people.filter((p) => needsManualMapping({ role: String(p.role), status: String(p.status) }, p.reportsTo ? { role: String(p.reportsTo.role), status: String(p.reportsTo.status), groupAdmin: groupIds.has(p.reportsTo.id) } : null));
     out.unmapped = { count: unmapped.length, people: unmapped.slice(0, 25).map((p) => ({ id: p.id, name: `${p.firstName} ${p.lastName}`.trim(), employeeCode: p.employeeCode, role: String(p.role) })) };
   }
   if (me.role === "MANAGER" || me.role === "ADMIN") {

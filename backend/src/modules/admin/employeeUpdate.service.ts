@@ -21,6 +21,8 @@
 
 import { prisma } from "../../lib/prisma.js";
 import { canAccess } from "../../lib/companyAccess.logic.js";
+import { groupAdminIds } from "../../lib/companyAccess.js";
+import { stripAddress } from "./managerName.js";
 import {
   dayLabel,
   dayNumbers,
@@ -180,9 +182,11 @@ async function runUpdateValidation(viewer: Viewer, input: UpdateInput) {
       })
     : [];
   const platformIds = Array.from(new Set(found.map((u) => u.platformId)));
+  const groupAdmins = await groupAdminIds();
   const crossManagers = (
     await prisma.user.findMany({
-      where: { ...(viewer.access.all ? {} : { platformId: { in: viewer.access.ids } }), role: { in: ["MANAGER", "ADMIN"] }, status: "ACTIVE", employeeCode: { not: null } },
+      // Managers and Admins of the companies this viewer acts on, plus every Admin with company-wide access (eligible for ANY company)
+      where: { ...(viewer.access.all ? {} : { OR: [{ platformId: { in: viewer.access.ids } }, ...(groupAdmins.length ? [{ id: { in: groupAdmins } }] : [])] }), role: { in: ["MANAGER", "ADMIN"] }, status: "ACTIVE", employeeCode: { not: null } },
       select: { id: true, platformId: true, employeeCode: true, firstName: true, lastName: true, role: true, status: true, platform: { select: { name: true } } },
     })
   ).map((x) => ({ ...x, platformName: x.platform.name }));
@@ -371,8 +375,9 @@ async function runUpdateValidation(viewer: Viewer, input: UpdateInput) {
       let target: string | null | undefined;
       if (none(mName) || none(mId)) target = null;
       else if (mId) {
-        const p = personByCode.get(`${user.platformId}|${mId.toLowerCase()}`);
-        if (!p) err("reportsToId", "MANAGER_NOT_FOUND", `Reporting manager ${mId} was not found in ${user.platform.name}.`);
+        // by employee ID: the person's own company first, then an Admin with company-wide access (selectable for any company)
+        const p = personByCode.get(`${user.platformId}|${mId.toLowerCase()}`) ?? crossManagers.find((x) => groupAdmins.includes(x.id) && String(x.employeeCode ?? "").toLowerCase() === mId.toLowerCase());
+        if (!p) err("reportsToId", "MANAGER_NOT_FOUND", `Reporting manager ${mId} was not found in ${user.platform.name}, nor among the Admins with company-wide access.`);
         else if (mName && normName(mName) !== normName(`${p.firstName} ${p.lastName}`)) {
           err("reportsToId", "MANAGER_MISMATCH", `Reports-to name "${mName}" and ID ${mId} point to different people (${mId} is ${p.firstName} ${p.lastName}).`.replace("  ", " "));
         } else target = p.id;
@@ -380,7 +385,7 @@ async function runUpdateValidation(viewer: Viewer, input: UpdateInput) {
         // The manager is looked for in the employee's OWN company first, then among the active Managers and Admins of every company this viewer may act on
         // (a reporting line may cross companies, and an Admin such as Jayesh may sit in another company). A form of address after the name (sir, madam, mr...) is dropped;
         // a SINGLE remaining word is accepted only when exactly ONE active Manager or Admin in that list has that first name. The preview says where and how it was found.
-        const stripped = normName(mName.replace(/\b(sir|ma'?am|mam|madam|mr|mrs|ms|miss|dr|shri|smt)\b\.?/gi, " ").replace(/\./g, " "));
+        const stripped = stripAddress(mName);
         const full = (x: { firstName: string; lastName: string }) => normName(`${x.firstName} ${x.lastName}`);
         const isMgr = (x: { status: unknown; role: unknown }) => String(x.status) === "ACTIVE" && (x.role === "MANAGER" || x.role === "ADMIN");
         const searches = [
@@ -402,7 +407,7 @@ async function runUpdateValidation(viewer: Viewer, input: UpdateInput) {
           if (hits.length) break;
         }
         const where = (h: { platformName?: string }) => (ownSearch ? user.platform.name : h.platformName ?? "another company");
-        if (hits.length === 0) err("reportsToId", "MANAGER_NOT_FOUND", `Reporting manager "${mName}" was not found in ${user.platform.name}, or among the active Managers and Admins of the other companies you manage.`);
+        if (hits.length === 0) err("reportsToId", "MANAGER_NOT_FOUND", `Reporting manager "${mName}" was not found in ${user.platform.name}, or among the active Managers and Admins of the other companies you manage. The sheet says "${mName}": check the spelling or write the person's HRMS name or employee ID.${groupAdmins.length ? ` Admins with company-wide access: ${crossManagers.filter((x) => groupAdmins.includes(x.id)).map((x) => `${x.firstName} ${x.lastName}`.trim()).join(", ")}.` : ""}`);
         else if (hits.length > 1) err("reportsToId", "MANAGER_AMBIGUOUS", `More than one ${how === "first" ? "Manager or Admin" : "person"} is called "${mName}" (${hits.map((x) => x.employeeCode).join(", ")}). Write the full name or the manager's employee ID.`);
         else {
           if (how === "first") notes.push(`Reporting manager "${mName}" was read as ${hits[0].firstName} ${hits[0].lastName} (${hits[0].employeeCode}, ${where(hits[0])}): the only active Manager or Admin with that first name. Check it is right.`);

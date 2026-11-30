@@ -26,7 +26,8 @@ import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import readXlsxFile from "read-excel-file/node";
 import { prisma } from "../../lib/prisma.js";
-import { accessFor, type Access } from "../../lib/companyAccess.js";
+import { accessFor, groupAdminIds, type Access } from "../../lib/companyAccess.js";
+import { stripAddress } from "./managerName.js";
 import { canAccess } from "../../lib/companyAccess.logic.js";
 import { allocateEmployeeCode } from "./employeeCode.js";
 import { sendWelcome } from "../onboarding/onboarding.mail.js";
@@ -991,6 +992,11 @@ async function runValidation(viewer: Viewer, input: PreviewInput) {
     nameIndex.set(k, [...(nameIndex.get(k) ?? []), { source: "db", ref: { kind: "db", userId: u.id }, code: u.employeeCode ?? "", role: String(u.role) }]);
   }
 
+  // Admins with company-wide access can be the reporting manager of a person in ANY company (by employee ID or by name).
+  const groupIds = await groupAdminIds();
+  const groupPeople = groupIds.length ? await prisma.user.findMany({ where: { id: { in: groupIds }, employeeCode: { not: null } }, select: { id: true, employeeCode: true, firstName: true, lastName: true, role: true } }) : [];
+  const groupByCode = new Map(groupPeople.map((g) => [String(g.employeeCode).toLowerCase(), g]));
+
   for (const w of work) {
     const mgr = w.mgr;
     if (!w.plan || !mgr) continue;
@@ -1020,6 +1026,13 @@ async function runValidation(viewer: Viewer, input: PreviewInput) {
         if (db) found = { ref: { kind: "db", userId: db.id }, code: db.employeeCode ?? "", role: String(db.role) };
       }
       if (!found) {
+        const g = groupByCode.get(idT.toLowerCase());
+        if (g) {
+          found = { ref: { kind: "db", userId: g.id }, code: g.employeeCode ?? "", role: String(g.role) };
+          w.result.notes.push(`Reporting manager ${g.firstName} ${g.lastName} (${g.employeeCode}) is an Admin with company-wide access.`);
+        }
+      }
+      if (!found) {
         const other = codeOwner.get(idT.toLowerCase());
         issue("MANAGER_NOT_FOUND", other && other.platformId !== p.platformId
           ? `Reporting manager ${idT} belongs to a different company.`
@@ -1029,7 +1042,7 @@ async function runValidation(viewer: Viewer, input: PreviewInput) {
       if (nameT) {
         // The name and the ID must point at the same person.
         const whoFile = fileByKey.get(`${p.platformId}|${idT.toLowerCase()}`);
-        const whoDb = personByCode.get(`${p.platformId}|${idT.toLowerCase()}`);
+        const whoDb = personByCode.get(`${p.platformId}|${idT.toLowerCase()}`) ?? groupByCode.get(idT.toLowerCase());
         const actual = whoDb ? `${whoDb.firstName} ${whoDb.lastName}` : whoFile?.plan ? `${whoFile.plan.firstName} ${whoFile.plan.lastName}` : "";
         if (actual && normName(actual) !== normName(nameT)) {
           issue("MANAGER_MISMATCH", `Reports-to name "${nameT}" and ID ${idT} point to different people (${idT} is ${actual.trim()}).`);
@@ -1038,9 +1051,17 @@ async function runValidation(viewer: Viewer, input: PreviewInput) {
       }
     } else {
       const hits = nameIndex.get(`${p.platformId}|${normName(nameT)}`) ?? [];
-      if (hits.length === 0) { issue("MANAGER_NOT_FOUND", `Reporting manager "${nameT}" was not found in ${p.platformName}.`); continue; }
-      if (hits.length > 1) { issue("MANAGER_AMBIGUOUS", `More than one person is called "${nameT}". Add the manager's employee ID.`); continue; }
-      found = { ref: hits[0].ref, code: hits[0].code, role: hits[0].role };
+      if (hits.length === 0) {
+        // not in this company: an Admin with company-wide access (full name, or with a form of address such as "sir" dropped)
+        const want = normName(nameT), stripped = stripAddress(nameT);
+        const gh = groupPeople.filter((g) => normName(`${g.firstName} ${g.lastName}`) === want || (stripped !== want && normName(`${g.firstName} ${g.lastName}`) === stripped) || (!stripped.includes(" ") && normName(g.firstName) === stripped));
+        if (gh.length === 1) {
+          found = { ref: { kind: "db", userId: gh[0].id }, code: gh[0].employeeCode ?? "", role: String(gh[0].role) };
+          w.result.notes.push(`Reporting manager "${nameT}" was read as ${gh[0].firstName} ${gh[0].lastName} (${gh[0].employeeCode}), an Admin with company-wide access.`);
+        } else if (gh.length > 1) { issue("MANAGER_AMBIGUOUS", `More than one Admin with company-wide access matches "${nameT}" (${gh.map((g) => g.employeeCode).join(", ")}). Add the manager's employee ID.`); continue; }
+        else { issue("MANAGER_NOT_FOUND", `Reporting manager "${nameT}" was not found in ${p.platformName}${groupPeople.length ? `, nor among the Admins with company-wide access (${groupPeople.map((g) => `${g.firstName} ${g.lastName}`.trim()).join(", ")})` : ""}.`); continue; }
+      } else if (hits.length > 1) { issue("MANAGER_AMBIGUOUS", `More than one person is called "${nameT}". Add the manager's employee ID.`); continue; }
+      else found = { ref: hits[0].ref, code: hits[0].code, role: hits[0].role };
     }
 
     if (found.code.toLowerCase() === p.employeeCode.toLowerCase()) { issue("MANAGER_SELF", "A person cannot report to themselves."); continue; }

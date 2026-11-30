@@ -826,7 +826,7 @@ type EditModel = {
   };
   permissions: { canEditSalary: boolean; canChangeRoles: boolean; canEditHierarchy?: boolean };
   dropdowns: {
-    departments: { id: string; name: string }[]; designations: string[]; managers: { id: string; name: string; employeeCode: string | null; role: string }[];
+    departments: { id: string; name: string }[]; designations: string[]; managers: { id: string; name: string; employeeCode: string | null; role: string; groupAdmin?: boolean; company?: string | null }[];
     shifts: { id: string; name: string; startTime: string; endTime: string }[]; statuses: string[]; employeeTypes: string[];
   };
 };
@@ -1028,12 +1028,12 @@ function EditPersonDrawer({ person, onClose, onSaved, onError }: { person: Perso
           <p className="rounded-xl bg-[#F3F7F6] px-3 py-2.5 text-sm text-slate-500">N/A</p>
         </Field>
       ) : (<>
-      <Field label="Reporting manager" hint={model.permissions.canEditHierarchy ? "Active managers and admins of this company." : "Only an Admin can change who a person reports to."}>
+      <Field label="Reporting manager" hint={model.permissions.canEditHierarchy ? "Active managers and admins of this company, and Admins with company-wide access." : "Only an Admin can change who a person reports to."}>
         <Select value={f.reportsToId} onChange={(v) => set("reportsToId", v)} disabled={!model.permissions.canEditHierarchy}>
           <option value="">Nobody: top of the chain</option>
           {currentManagerMissing && <option value={f.reportsToId}>{person.reportsTo?.name ?? "Current manager"} (current)</option>}
           {managerOptions.map((m) => (
-            <option key={m.id} value={m.id}>{m.name}{m.employeeCode ? ` (${m.employeeCode})` : ""}</option>
+            <option key={m.id} value={m.id}>{m.name}{m.employeeCode ? ` (${m.employeeCode})` : ""}{m.groupAdmin ? ` · Admin, all companies${m.company ? `, ${m.company}` : ""}` : ""}</option>
           ))}
         </Select>
       </Field>
