@@ -94,6 +94,7 @@ router.post("/clock-in", async (req, res) => {
   try {
     const out = await tracker.clockIn(req.user!.userId, typeof req.body?.teamId === "string" ? req.body.teamId : null, req.body?.lateRemark);
     void selfNotice("CLOCK_IN", req.user!.userId);
+    emitTaskChange({ taskId: "clock", ownerId: req.user!.userId, action: "status" }); // dashboards re-read attendance and alerts at once
     res.json(out);
   } catch (error) {
     fail(res, error);

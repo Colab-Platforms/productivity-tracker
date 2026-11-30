@@ -185,6 +185,7 @@ export async function clockIn(userId: string, teamId?: string | null, lateRemark
   });
 
   if (existing?.status === "ACTIVE") {
+    await clearNoLogin(userId, date);
     return recompute(existing.id);
   }
 
@@ -218,6 +219,7 @@ export async function clockIn(userId: string, teamId?: string | null, lateRemark
       data: { status: "ACTIVE", logoutAt: null, ...(projectId && !existing.teamId ? { teamId: projectId } : {}) },
     });
 
+    await clearNoLogin(userId, date);
     return recompute(existing.id);
   }
 
@@ -250,7 +252,17 @@ export async function clockIn(userId: string, teamId?: string | null, lateRemark
       })
     : await prisma.workSession.create({ data: sessionData });
 
+  await clearNoLogin(userId, date);
   return recompute(created.id);
+}
+
+/** Once someone has a session today, a "No login" alert for that day is wrong. Best effort: a failure here never blocks the clock-in. */
+async function clearNoLogin(userId: string, date: Date) {
+  try {
+    await prisma.alert.deleteMany({ where: { userId, date, alertType: "NO_LOGIN" } });
+  } catch (e) {
+    console.error("clearNoLogin failed", e);
+  }
 }
 
 export async function clockOut(userId: string) {
@@ -1043,11 +1055,17 @@ export async function listTeamAlerts(viewerId: string) {
   const userIds = await visibleUserIds(viewer);
   if (userIds.length === 0) return [];
 
-  const alerts = await prisma.alert.findMany({
+  const found = await prisma.alert.findMany({
     where: { userId: { in: userIds }, date: today, acknowledgedAt: null },
     include: { user: { select: { firstName: true, lastName: true } } },
     orderBy: [{ severity: "desc" }, { createdAt: "desc" }],
   });
+
+  // Attendance records are the source of truth: a "No login" alert is shown only while the person has NO session for that day (in any company). This
+  // also guarantees nobody is listed under both No login and Late login.
+  const noLoginIds = [...new Set(found.filter((a) => a.alertType === "NO_LOGIN").map((a) => a.userId))];
+  const clocked = noLoginIds.length ? new Set((await prisma.workSession.findMany({ where: { userId: { in: noLoginIds }, date: today }, select: { userId: true } })).map((r) => r.userId)) : new Set<string>();
+  const alerts = found.filter((a) => !(a.alertType === "NO_LOGIN" && clocked.has(a.userId)));
 
   return alerts.map((a) => ({
     id: a.id,

@@ -258,8 +258,16 @@ export async function generateAlerts() {
     // they are not on leave.
     const clockedIn = new Set(sessions.map((s) => s.userId));
 
+    // A "No login" alert is stale the moment the person has a real session today (they clocked in after it was raised, or it was raised by a check
+    // that could not see their session). Attendance records are the source of truth, so those alerts are removed here.
+    if (clockedIn.size > 0) {
+      await prisma.alert.deleteMany({ where: { userId: { in: [...clockedIn] }, date: today, alertType: "NO_LOGIN" } });
+    }
+
+    // People are judged in THEIR OWN company (its clock, its sessions). A project can belong to another company, and a session is stored under the
+    // person's own company, so filtering the members by the project's company made people who had clocked in look absent.
     const members = await prisma.teamMember.findMany({
-      where: { isActive: true, team: { platformId: platform.id, isActive: true }, user: NOT_ADMIN },
+      where: { isActive: true, team: { isActive: true }, user: { platformId: platform.id, ...NOT_ADMIN } },
       include: {
         user: { include: { shift: true } },
         team: { include: { shift: true } },

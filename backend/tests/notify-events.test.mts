@@ -69,6 +69,7 @@ await call("POST", "/tracker/break/start", tok, { breakType: "DISCUSSION", remar
 await call("POST", "/tracker/break/end", tok);
 await new Promise((r) => setTimeout(r, 800));
 ok("starting and ending a discussion creates NO 'Break started' / 'Break ended' notification", (await notes(empA, "BREAK_STARTED")).length === startedBefore && (await notes(empA, "BREAK_ENDED")).length === endedBefore, [startedBefore, endedBefore]);
+await new Promise((r) => setTimeout(r, 11000)); // the 10-second repeat guard must not swallow a genuinely new break
 await call("POST", "/tracker/break/start", tok, { breakType: "LUNCH" });
 await call("POST", "/tracker/break/end", tok);
 await new Promise((r) => setTimeout(r, 800));
