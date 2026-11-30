@@ -67,6 +67,22 @@ const PW = "Alg@12345678";
   await q(`insert into task_work_sessions (id,"taskId","userId","platformId","startedAt","endedAt") values (gen_random_uuid(),$1,$2,$3,${ago(370)},${ago(250)}), (gen_random_uuid(),$1,$2,$3,${ago(200)},null)`, [T, emp, A.id]);
   await q(`insert into task_work_sessions (id,"taskId","userId","platformId","startedAt","endedAt") values (gen_random_uuid(),$1,$2,$3,${ago(300)},null)`, [TO, other, A.id]);
 
+  // tasks with NO timer record: one finished earlier (no session ever), one still open (no session), a To Do (never worked on), a rejected one, and a manager-assigned one
+  const mkTaskX = async (title, status, approval = "APPROVED", assignedBy = null, completedMinAgo = null) => (await q(`insert into daily_tasks (id,"platformId","userId",date,title,weight,status,"approvalStatus","approvedById","approvedAt","completedAt","assignedById","createdAt","updatedAt") values (gen_random_uuid(),$1,$2,$3::date,$4,'MEDIUM',$5,$6::"TaskApprovalStatus",$2,now(),${completedMinAgo === null ? "null" : ago(completedMinAgo)},$7,now(),now()) returning id`, [A.id, emp, today, title, status, approval, assignedBy]))[0].id;
+  const U1 = await mkTaskX("Finished without a timer", "COMPLETED", "APPROVED", null, 200);
+  const U2 = await mkTaskX("Open without a timer", "IN_PROGRESS");
+  const U3 = await mkTaskX("Not started To Do", "PENDING");
+  const U4 = await mkTaskX("Rejected completed", "COMPLETED", "REJECTED", null, 190);
+  const U5 = await mkTaskX("Assigned finished no timer", "COMPLETED", "APPROVED", other, 180);
+  await q(`delete from task_work_sessions where "taskId" = any($1::uuid[])`, [[U1, U2, U3, U4, U5]]);
+  // the SAME break stored twice (identical rows): must show once
+  await q(`insert into tracker_breaks (id,"workSessionId","breakType","startedAt","endedAt","durationSeconds",reason,"correctedDurationSeconds") select gen_random_uuid(),"workSessionId","breakType","startedAt","endedAt","durationSeconds",reason,"correctedDurationSeconds" from tracker_breaks where "workSessionId"=$1 and "breakType"='LUNCH' limit 1`, [sess]);
+  // a huddle joined yesterday and only ended today (the person pressed End the next day): real stamps, but not a real participation
+  const yh = await q(`insert into meetings (id,"platformId","organizerId",title,"startsAt","endsAt","updatedAt") values (gen_random_uuid(),$1,$2,'ALG Overnight huddle',${ago(25 * 60)},${ago(25 * 60 - 30)},now()) returning id`, [A.id, other]);
+  await q(`insert into meeting_tracking ("meetingId","platformId") values ($1,$2)`, [yh[0].id, A.id]);
+  await q(`insert into meeting_participation (id,"meetingId","platformId","userId","joinedAt","leftAt","durationSeconds","updatedAt") values (gen_random_uuid(),$1,$2,$3,${ago(25 * 60 - 5)},${ago(5 * 60)},${20 * 3600},now())`, [yh[0].id, A.id, emp]);
+  const yesterday = (await q(`select ((now() at time zone $1)::date - 1)::text d`, [A.timezone]))[0].d;
+
   const counts = async () => (await q(`select (select count(*) from work_sessions where "userId"=$1)::int ws, (select count(*) from tracker_breaks where "workSessionId"=$2)::int br, (select count(*) from task_work_sessions where "userId"=$1)::int tw, (select count(*) from meeting_participation where "userId"=$1)::int mp, (select "productiveSeconds" from work_sessions where "userId"=$1) ps`, [emp, sess]))[0];
   const before = await counts();
   const r = await call("GET", `/tracker/activity-log?from=${today}&to=${today}`, tE);
@@ -77,7 +93,8 @@ const PW = "Alg@12345678";
   console.log(items.map((i) => `${i.kind} ${i.name} ${i.startedAt?.slice(11, 16)}-${i.endedAt?.slice(11, 16) ?? "…"} ${i.seconds}`).join("\n"));
 
   console.log("\n## tasks come from the timer, with break time taken out");
-  const tasks = of("TASK");
+  const tasks_all = of("TASK");
+  const tasks = tasks_all.filter((t) => t.name === "Write the report");
   ok("only this person's started task is listed (not the other person's, not the never-started one)", tasks.every((t) => t.name === "Write the report") && !items.some((i) => i.name === "Other person's task" || i.name === "Never started"), tasks.map((t) => t.name));
   ok("the task is split where breaks paused it: 6 stretches", tasks.length === 6, tasks.length);
   const segMins = tasks.map(mins);
@@ -115,10 +132,31 @@ const PW = "Alg@12345678";
   ok("a huddle never ended says no time is counted", /not recorded/.test(lateH.remark || ""), lateH.remark);
   ok("a normal break and an ended huddle have no remark", !breaks.find((b) => b.name === "Lunch break").remark && !morning.remark);
 
+  console.log("\n## tasks with no timer record are still listed by name; nothing else is invented");
+  const untimed = tasks_all.filter((t) => t.startedAt === null);
+  ok("a finished task with no timer appears once, by name, with no start and no time taken", untimed.filter((t) => t.name === "Finished without a timer").length === 1 && untimed.find((t) => t.name === "Finished without a timer").seconds === null, untimed);
+  ok("its end time is when it was marked completed (a recorded stamp) and its remark says it was not timed", (() => { const u = untimed.find((t) => t.name === "Finished without a timer"); return !!u.endedAt && Math.abs(new Date(u.endedAt) - Date.now() + 200 * 60000) < 90000 && /No timer record/.test(u.remark); })(), untimed);
+  ok("an open task with no timer is listed with no end and says Not completed", (() => { const u = untimed.find((t) => t.name === "Open without a timer"); return !!u && u.endedAt === null && /Not completed/.test(u.remark); })());
+  ok("a manager-assigned task is listed and says so", /Assigned by your manager/.test((untimed.find((t) => t.name === "Assigned finished no timer") || {}).remark || ""));
+  ok("a To Do task (never worked on) and a rejected task are NOT listed", !items.some((i) => i.name === "Not started To Do" || i.name === "Rejected completed"));
+  ok("a task that HAS timer stretches is never also listed as untimed", !untimed.some((t) => t.name === "Write the report"));
+  ok("no Attendance row exists at all, and no row uses the clock-in as its start", !items.some((i) => i.kind === "ATTENDANCE" || /Attendance/.test(i.name)) && !items.some((i) => i.startedAt && Math.abs(new Date(i.startedAt) - (Date.now() - 380 * 60000)) < 5000));
+  ok("the same break stored twice shows once", items.filter((i) => i.name === "Lunch break").length === 1);
+
+  console.log("\n## a huddle left open overnight is flagged, not exported with a misleading time");
+  const two = (await call("GET", `/tracker/activity-log?from=${yesterday}&to=${today}`, tE)).b.items || [];
+  const night = two.find((i) => i.name === "ALG Overnight huddle");
+  ok("the overnight huddle is listed on the day it was joined, with its join time", !!night && night.date === yesterday && !!night.startedAt, night);
+  ok("it has NO end time and NO time taken", !!night && night.endedAt === null && night.seconds === null, night);
+  ok("it is flagged with the real join and leave stamps in the message", !!night && /different day|12 hours/.test(night.check || "") && /Joined .* leave was recorded/.test(night.check || ""), night && night.check);
+  ok("a normal huddle in the same answer is not flagged", two.filter((i) => i.name === "ALG Morning huddle").every((i) => !i.check && i.seconds === 900));
+  ok("rows across the two days stay in date then time order", two.every((it, i) => i === 0 || two[i - 1].date < it.date || (two[i - 1].date === it.date && two[i - 1].sortAt <= it.sortAt)));
+  ok("a day with no meeting and no huddle has no such rows (yesterday has only the flagged huddle)", two.filter((i) => i.date === yesterday).every((i) => i.name === "ALG Overnight huddle"), two.filter((i) => i.date === yesterday).map((i) => i.name));
+
   console.log("\n## order, rows and totals");
-  ok("rows are in chronological order", items.every((it, i) => i === 0 || items[i - 1].startedAt <= it.startedAt), items.map((i) => i.startedAt));
+  ok("rows are in chronological order (by actual start)", items.every((it, i) => i === 0 || items[i - 1].sortAt <= it.sortAt), items.map((i) => i.sortAt));
   ok("every row carries its day (company time) for the screen to show the date once", items.every((i) => i.date === today));
-  ok("nothing was merged: total rows = 6 tasks + 4 breaks + 2 meetings + 2 huddles", items.length === 14, items.length);
+  ok("nothing was merged: 6 timed task stretches + 4 untimed task rows + 4 breaks + 2 meetings + 1 huddle = 17 today", items.length === 17, items.length);
   const after = await counts();
   ok("reading wrote nothing and did not touch productive time", JSON.stringify(before) === JSON.stringify(after), { before, after });
   ok("another person sees none of it (only their own task and break)", await (async () => { const o = (await call("GET", `/tracker/activity-log?from=${today}&to=${today}`, tO)).b.items || []; return o.length > 0 && o.every((i) => ["Other person's task", "Lunch break"].includes(i.name)); })());

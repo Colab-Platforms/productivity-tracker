@@ -8,11 +8,11 @@ import { formatTime, getPlatformTimezone, isoDaysAgo } from "@/lib/time";
 import { Modal } from "../_employees/Modal";
 import { Stars } from "../_ratings/Stars";
 import { useRoleGate } from "../_routing/useRoleGate";
-import { KIND_LABEL, TRACKER_COLUMNS, buildHistorySheets, durationText, trackerName, trackerRows, type ActivityItem, type HistoryDay } from "./historyXlsx";
+import { KIND_LABEL, TRACKER_COLUMNS, buildHistorySheets, durationText, trackerName, trackerRows, type ActivityItem } from "./historyXlsx";
 
 const DAY_MS = 86_400_000;
-const KIND_CHIP: Record<ActivityItem["kind"] | "ATTENDANCE", string> = {
-  ATTENDANCE: "bg-emerald-50 text-emerald-700", TASK: "bg-indigo-50 text-indigo-700", MEETING: "bg-sky-50 text-sky-700", HUDDLE: "bg-violet-50 text-violet-700", BREAK: "bg-amber-50 text-amber-700",
+const KIND_CHIP: Record<ActivityItem["kind"], string> = {
+  TASK: "bg-indigo-50 text-indigo-700", MEETING: "bg-sky-50 text-sky-700", HUDDLE: "bg-violet-50 text-violet-700", BREAK: "bg-amber-50 text-amber-700",
 };
 /** The activity timeline for any range: the server answers up to 93 days at a time, so longer ranges are read in pieces. */
 async function loadActivity(from: string, to: string): Promise<ActivityItem[]> {
@@ -232,18 +232,11 @@ function HistoryScreen() {
   }, [from, to, rangeKey]);
   const activityItems = activity && activity.key === rangeKey ? activity.items : null;
 
-  // CSV is built in the browser from data already on screen — no extra
-  // endpoint, and what you export is exactly what you can see.
-  // Excel: every task of the person, date by date, plus the day-by-day summary. The tasks come from the same call the Daily Tasks date view uses (own tasks
-  // only), in pieces of 90 days because that call is limited to about three months at a time.
+  // CSV and Excel are built in the browser from the same rows as the table: what you export is exactly what you can see.
   const [excelBusy, setExcelBusy] = useState(false);
   const [excelError, setExcelError] = useState("");
-  const toDay = (r: Row): HistoryDay => ({
-    date: r.date, loginAt: r.loginAt, logoutAt: r.logoutAt, productiveSeconds: r.productiveSeconds, onLeave: r.onLeave, leaveType: r.leaveType, autoClosed: r.autoClosed,
-    taskDone: r.taskDone, taskTotal: r.taskTotal, arrival: r.arrival, arrivalMinutes: r.arrivalMinutes, lateReason: r.lateRemark,
-  });
   // the daily tracker rows: the attendance days (already loaded) and the activities, in one list (the screen, the CSV and the Excel file all use it)
-  const trackerList = useMemo(() => (activityItems && data ? trackerRows(activityItems, data.rows.map(toDay), getPlatformTimezone()) : null), [activityItems, data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const trackerList = useMemo(() => (activityItems && data ? trackerRows(activityItems, getPlatformTimezone()) : null), [activityItems, data]); // eslint-disable-line react-hooks/exhaustive-deps
   async function exportExcel() {
     if (!data || excelBusy) return;
     setExcelBusy(true);
@@ -252,7 +245,7 @@ function HistoryScreen() {
       const tz = getPlatformTimezone();
       // the detailed sheet always holds the same range as the attendance sheet (read now, so the file never depends on which view is open)
       const items = activityItems ?? (await loadActivity(data.from, data.to));
-      const { sheets, info } = buildHistorySheets({ from: data.from, to: data.to, days: data.rows.map(toDay), timezone: tz, person: me ? `${me.firstName} ${me.lastName}`.trim() : null, activity: items });
+      const { sheets, info } = buildHistorySheets({ from: data.from, to: data.to, timezone: tz, person: me ? `${me.firstName} ${me.lastName}`.trim() : null, activity: items });
       const { downloadReportXlsx } = await import("../reports/_team/reportXlsx");
       await downloadReportXlsx(`my-history-${data.from}-to-${data.to}.xlsx`, sheets, info);
     } catch (e) {
@@ -362,7 +355,7 @@ function HistoryScreen() {
       {(
         <div data-testid="activity-panel">
           {activityError && <div className="mb-4 rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-sm text-red-700">{activityError}</div>}
-          <p className="mb-3 text-xs text-slate-500">Your day, in time order: attendance, then every task, break, meeting and Team Huddle as its own row. Times are the recorded ones. A task shows the time its timer really ran (break and clock-out time taken out), so a task can overlap a meeting or huddle; the rows are not added together. This is exactly what the Excel file contains.</p>
+          <p className="mb-3 text-xs text-slate-500">Every task, break, meeting and Team Huddle as its own row, in the order it started. Times are the recorded ones. A task shows the time its timer really ran (break and clock-out time taken out), so a task can overlap a meeting or huddle; the rows are not added together. A row marked CHECK NEEDED has a record that cannot be trusted (for example a huddle left open overnight): no time is counted for it. This is exactly what the Excel file contains.</p>
           <div className="rounded-2xl bg-white shadow-[var(--shadow-card)] overflow-x-auto">
             <table className="w-full text-sm min-w-[760px]">
               <thead>
@@ -376,7 +369,7 @@ function HistoryScreen() {
                 {trackerList && trackerList.map((r, i) => {
                   const hhmm = { hour: "2-digit", minute: "2-digit" } as const;
                   return (
-                    <tr key={`${r.date}-${r.startedAt}-${i}`} data-kind={r.kind} className={`hover:bg-indigo-50/60 ${r.showDate && i > 0 ? "border-t-2 border-indigo-100" : ""}`}>
+                    <tr key={`${r.date}-${r.startedAt}-${i}`} data-kind={r.kind} className={`hover:bg-indigo-50/60 ${r.showDate && i > 0 ? "border-t-2 border-indigo-100" : ""} ${r.flagged ? "bg-amber-50/70" : ""}`}>
                       <td className="px-4 py-2.5 whitespace-nowrap tabular-nums font-medium text-slate-900">
                         {r.showDate ? (
                           <button onClick={() => setOpenDay(r.date)} title="See the tasks for this day" className="text-left text-indigo-700 underline-offset-2 hover:underline">
@@ -398,7 +391,7 @@ function HistoryScreen() {
               </tbody>
             </table>
             {!trackerList && !activityError && <div className="skeleton m-4 h-24" aria-busy="true" />}
-            {trackerList && trackerList.length === 0 && <p className="px-6 py-10 text-center text-sm text-slate-400">No attendance, tasks, meetings, Team Huddles or breaks were recorded in this range.</p>}
+            {trackerList && trackerList.length === 0 && <p className="px-6 py-10 text-center text-sm text-slate-400">No tasks, breaks, meetings or Team Huddles were recorded in this range.</p>}
           </div>
         </div>
       )}

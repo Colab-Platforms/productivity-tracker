@@ -653,11 +653,17 @@ export async function counts(viewerId: string, meetingId: string) {
  * Reads existing records only. Returns [] before the migration (nobody has a huddle then).
  */
 export async function huddlesForSession(userId: string, loginAt: Date, logoutAt: Date | null, now: Date) {
+  return huddlesBetween(userId, new Date(loginAt.getTime() - 6 * 3_600_000), logoutAt ?? now, true);
+}
+
+/**
+ * The person's OWN Team Huddle records whose join falls between two instants (not tied to a work session), shaped like huddlesForSession. Reads existing
+ * records only; the join and leave are exactly as recorded. Used by My History so a huddle is listed even when no session window contains it.
+ */
+export async function huddlesBetween(userId: string, from: Date, to: Date, inclusiveEnd = false) {
   if (!(await participationReady())) return [];
-  const from = new Date(loginAt.getTime() - 6 * 3_600_000);
-  const to = logoutAt ?? now;
   const rows = await prisma.meetingParticipation.findMany({
-    where: { userId, joinedAt: { gte: from, lte: to } },
+    where: { userId, joinedAt: { gte: from, ...(inclusiveEnd ? { lte: to } : { lt: to }) } },
     select: { id: true, meetingId: true, joinedAt: true, leftAt: true, source: true },
     orderBy: { joinedAt: "asc" },
   });
