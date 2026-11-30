@@ -51,4 +51,13 @@ router.get("/productivity/tasks", async (req, res) => {
   }
 });
 
+// The tasks behind the signed-in person's own row (no userId is read from the request).
+router.get("/productivity/person", async (req, res) => {
+  try {
+    res.json(await productivity.getPersonTasks(req.user!.userId, { userId: req.user!.userId, from: text(req.query.from), to: text(req.query.to), self: true }));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
 export default router;

@@ -289,12 +289,6 @@ export default function ProductivityReport({ canSetTargets, filters, ready = tru
                         <p className="text-xs text-slate-400">{p.employeeCode ?? "—"}</p>
                       </td>
                       <td className="px-3 py-2.5 text-slate-600">{p.teamName ?? (p.mappedToTeam === false ? <span className="text-xs text-amber-700" title="This person is not on any team, so only a personal or company-wide daily target can apply to them">No team</span> : "—")}</td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">
-                        {p.targetPerDay !== null ? (p.targetPerDay === 0 ? <span className="text-xs text-amber-700" title="A target of 0 is set, so no percentage can be calculated">0 (no percentage)</span> : p.targetPerDay) : (
-                          <span className="text-xs text-slate-400">Target not configured{canSetTargets && !self ? <button type="button" onClick={(e) => { e.stopPropagation(); document.getElementById("task-targets")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} className="ml-1 font-medium text-indigo-700 hover:underline">Set</button> : null}</span>
-                        )}
-                        {p.targetSource && <span className="ml-1 text-xs text-slate-400">({SOURCE[p.targetSource]})</span>}
-                      </td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">{p.weighted ? p.weighted.tasks : "—"}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">{p.weighted ? p.weighted.completed : "—"}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{p.weighted ? p.weighted.notCompleted : "—"}</td>
@@ -309,7 +303,8 @@ export default function ProductivityReport({ canSetTargets, filters, ready = tru
                       </td>
                       <td className="px-3 py-2.5">{p.weighted ? <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_CHIP[p.weighted.status]}`} title={p.weighted.provisional ? `${p.weighted.awaitingRating} completed ${p.weighted.awaitingRating === 1 ? "task is" : "tasks are"} waiting for a rating` : undefined}>{STATUS_LABEL[p.weighted.status]}{p.weighted.provisional ? ` (${p.weighted.awaitingRating} pending)` : ""}</span> : null}</td>
 
-                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-700" data-testid="task-time-cell">{p.trackedTasks ? durationShort(p.trackedSeconds ?? 0) : <span className="text-xs text-slate-400">Not tracked</span>}</td>                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-700" data-testid="task-time-cell">{p.trackedTasks ? durationShort(p.trackedSeconds ?? 0) : <span className="text-xs text-slate-400">Not tracked</span>}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-slate-900">
                         {p.targetPerDay !== null ? (p.targetPerDay === 0 ? <span className="text-xs text-amber-700" title="A target of 0 is set, so no percentage can be calculated">0</span> : p.targetPerDay) : (
                           <span className="text-xs text-slate-400">Not set{canSetTargets && !self ? <button type="button" onClick={(e) => { e.stopPropagation(); document.getElementById("task-targets")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} className="ml-1 font-medium text-indigo-700 hover:underline">Set</button> : null}</span>
                         )}
@@ -332,8 +327,8 @@ export default function ProductivityReport({ canSetTargets, filters, ready = tru
                     </tr>
                     {open === p.userId && (
                       <tr className="bg-slate-50/60">
-                        <td colSpan={11} className="space-y-4 px-6 py-4">
-                          {p.tasks && data && <PersonTasks userId={p.userId} from={data.from} to={data.to} hrQuery={hrQuery} summary={p.tasks} />}
+                        <td colSpan={12} className="space-y-4 px-6 py-4">
+                          {p.tasks && data && <PersonTasks userId={p.userId} from={data.from} to={data.to} hrQuery={hrQuery} summary={p.tasks} self={self} />}
                           <table className="w-full max-w-xl text-xs">
                             <thead><tr className="text-slate-400"><th className="py-1 text-left font-medium">Day</th><th className="py-1 text-right font-medium">Completed</th><th className="py-1 text-right font-medium">Target</th><th className="py-1 text-right font-medium">Productivity</th></tr></thead>
                             <tbody>

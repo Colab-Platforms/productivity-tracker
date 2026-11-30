@@ -53,16 +53,17 @@ export function Counts({ s }: { s: TaskSummary }) {
   );
 }
 
-export default function PersonTasks({ userId, from, to, hrQuery, summary }: { userId: string; from: string; to: string; hrQuery: string; summary: TaskSummary }) {
+export default function PersonTasks({ userId, from, to, hrQuery, summary, self = false }: { userId: string; from: string; to: string; hrQuery: string; summary: TaskSummary; self?: boolean }) {
   const [data, setData] = useState<Person | null>(null);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
   const load = useCallback(async () => {
     try {
-      setData(await apiGet<Person>(`/team-attendance/productivity/person?userId=${userId}&from=${from}&to=${to}${hrQuery ? `&${hrQuery}` : ""}`));
+      // My Report reads the signed-in person's OWN tasks from /my-reports (no userId is sent or read); the team screens keep the manager route
+      setData(await apiGet<Person>(self ? `/my-reports/productivity/person?from=${from}&to=${to}` : `/team-attendance/productivity/person?userId=${userId}&from=${from}&to=${to}${hrQuery ? `&${hrQuery}` : ""}`));
       setError("");
     } catch (e) { setError((e as Error).message || "Could not load the tasks."); }
-  }, [userId, from, to, hrQuery]);
+  }, [userId, from, to, hrQuery, self]);
   useEffect(() => { const t = setTimeout(() => void load(), 0); return () => clearTimeout(t); }, [load, tick]);
 
   return (

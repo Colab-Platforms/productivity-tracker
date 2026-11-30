@@ -427,15 +427,17 @@ export async function getProductivityTasks(viewerId: string, q: { from?: string;
 // (getProductivityTasks, same visibility rule for waiting tasks); "assigned" = tasks a manager assigned, shown apart and never added to the
 // figures. Assigned tasks are visible to an Admin and to the manager who assigned them, nobody else (the assigned-task rule).
 // ---------------------------------------------------------------------------------------------
-export async function getPersonTasks(viewerId: string, q: { userId: string; from?: string; to?: string; filters?: HrFilters }) {
-  const viewer = await getViewer(viewerId, false);
-  const { people } = await scopedPeople(viewer, { userId: q.userId, filters: q.filters });
+// `self` = the employee's own My Report: the person is ALWAYS the signed-in one (the userId asked for is ignored), so nobody can read anyone else's tasks this way.
+export async function getPersonTasks(viewerId: string, q: { userId: string; from?: string; to?: string; filters?: HrFilters; self?: boolean }) {
+  const viewer = await getViewer(viewerId, q.self === true);
+  if (q.self) q = { ...q, userId: viewer.id, filters: undefined };
+  const { people } = await scopedPeople(viewer, { userId: q.userId, filters: q.filters, self: q.self });
   const person = people.find((p) => p.id === q.userId);
   if (!person) throw new Error("NOT_FOUND");
-  const submitted = await getProductivityTasks(viewerId, { from: q.from, to: q.to, userId: q.userId, filters: q.filters });
+  const submitted = await getProductivityTasks(viewerId, { from: q.from, to: q.to, userId: q.userId, filters: q.filters, self: q.self });
   const tz = viewer.platform.timezone;
   const from = parseIsoDay(submitted.from), to = parseIsoDay(submitted.to);
-  const assigned = (await assignedTasksForReport(q.userId, from, to).catch(() => [])).filter((a) => String(viewer.role) === "ADMIN" || a.assignedById === viewer.id);
+  const assigned = (await assignedTasksForReport(q.userId, from, to).catch(() => [])).filter((a) => q.self === true || String(viewer.role) === "ADMIN" || a.assignedById === viewer.id);
   return {
     from: submitted.from, to: submitted.to, timezone: tz, today: submitted.today,
     person: { id: person.id, name: person.name, employeeCode: person.code, teamName: person.teamName },
