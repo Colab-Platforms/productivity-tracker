@@ -44,6 +44,8 @@ export type InfoSpec = {
   timezone: string;
   counts?: [string, number][]; // records per sheet are added automatically; extra counts go here
   totals?: [string, string | number][]; // report totals that match the screen
+  /** false = no "Report info" sheet at all (a file that must hold ONE worksheet, such as My History). Default true. */
+  infoSheet?: boolean;
 };
 
 export const BRAND = "FF0D9E76";
@@ -164,6 +166,8 @@ export async function buildReportWorkbook(sheets: SheetSpec[], info: InfoSpec): 
     });
     if (sheet.cols.length > 0) ws.autoFilter = { from: { row: headNo, column: 1 }, to: { row: headNo, column: sheet.cols.length } };
   }
+
+  if (info.infoSheet === false) return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 
   // Report info: what this file is, for whom, and what it contains.
   const ws = wb.addWorksheet("Report info");

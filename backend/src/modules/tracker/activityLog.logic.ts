@@ -14,6 +14,8 @@ export type ActivityItem = {
   seconds: number | null; // null for a meeting or huddle that never ended
   open: boolean;
   scheduledStart?: string | null; // a huddle: when it was scheduled to start (the employee's join time is startedAt)
+  /** a fact about THIS row, never a guess: still running, not ended, corrected by an Admin (with the recorded time), an unscheduled discussion */
+  remark?: string | null;
 };
 
 export type TaskInput = { taskId: string; title: string; intervals: [number, number][]; runningNow: boolean };
@@ -43,22 +45,24 @@ export function buildActivity(input: { tasks: TaskInput[]; breaks: BreakInput[];
     t.intervals.forEach(([a, b], i) => {
       const last = i === t.intervals.length - 1;
       const open = t.runningNow && last && b >= now - 1000;
-      add({ date: dayKey(a, input.tz), kind: "TASK", name: t.title, startedAt: new Date(a).toISOString(), endedAt: open ? null : new Date(b).toISOString(), seconds: Math.max(0, Math.floor((b - a) / 1000)), open });
+      add({ date: dayKey(a, input.tz), kind: "TASK", name: t.title, startedAt: new Date(a).toISOString(), endedAt: open ? null : new Date(b).toISOString(), seconds: Math.max(0, Math.floor((b - a) / 1000)), open, remark: open ? "Still running" : null });
     });
   }
   for (const b of input.breaks) {
     const secs = breakRowSeconds({ startedAt: b.startedAt, endedAt: b.endedAt, correctedDurationSeconds: b.correctedDurationSeconds ?? null }, input.now);
     // a discussion (the "Meeting / Team Huddle" menu item) is productive time, not a break: it is listed as a meeting
     const kind: ActivityKind = classOfRow({ breakType: b.breakType, reason: b.reason }) === "PRODUCTIVE" ? "MEETING" : "BREAK";
-    add({ date: dayKey(b.startedAt.getTime(), input.tz), kind, name: breakName(b), startedAt: b.startedAt.toISOString(), endedAt: b.endedAt ? b.endedAt.toISOString() : null, seconds: secs, open: !b.endedAt });
+    const recordedMin = b.endedAt ? Math.floor((b.durationSeconds ?? Math.floor((b.endedAt.getTime() - b.startedAt.getTime()) / 1000)) / 60) : 0;
+    const remark = !b.endedAt ? (kind === "MEETING" ? "Not ended yet" : "Break not ended yet") : b.correctedDurationSeconds != null ? `Time corrected by Admin (recorded ${recordedMin} min)` : kind === "MEETING" ? "Unscheduled discussion" : null;
+    add({ date: dayKey(b.startedAt.getTime(), input.tz), kind, name: breakName(b), startedAt: b.startedAt.toISOString(), endedAt: b.endedAt ? b.endedAt.toISOString() : null, seconds: secs, open: !b.endedAt, remark });
   }
   for (const m of input.meetings) {
     const secs = m.endedAt ? Math.max(0, Math.floor((m.endedAt.getTime() - m.startedAt.getTime()) / 1000)) : null;
-    add({ date: dayKey(m.startedAt.getTime(), input.tz), kind: "MEETING", name: m.title, startedAt: m.startedAt.toISOString(), endedAt: m.endedAt ? m.endedAt.toISOString() : null, seconds: secs, open: !m.endedAt });
+    add({ date: dayKey(m.startedAt.getTime(), input.tz), kind: "MEETING", name: m.title, startedAt: m.startedAt.toISOString(), endedAt: m.endedAt ? m.endedAt.toISOString() : null, seconds: secs, open: !m.endedAt, remark: m.endedAt ? null : "Not ended yet" });
   }
   for (const h of input.huddles) {
     const secs = h.leftAt ? Math.max(0, Math.floor((h.leftAt.getTime() - h.joinedAt.getTime()) / 1000)) : null;
-    add({ date: dayKey(h.joinedAt.getTime(), input.tz), kind: "HUDDLE", name: h.title, startedAt: h.joinedAt.toISOString(), endedAt: h.leftAt ? h.leftAt.toISOString() : null, seconds: secs, open: !h.leftAt, scheduledStart: h.startsAt.toISOString() });
+    add({ date: dayKey(h.joinedAt.getTime(), input.tz), kind: "HUDDLE", name: h.title, startedAt: h.joinedAt.toISOString(), endedAt: h.leftAt ? h.leftAt.toISOString() : null, seconds: secs, open: !h.leftAt, scheduledStart: h.startsAt.toISOString(), remark: h.leftAt ? null : "Leave time not recorded, so no time is counted here" });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.startedAt.localeCompare(b.startedAt) || ORDER[a.kind] - ORDER[b.kind] || a.name.localeCompare(b.name));
 }

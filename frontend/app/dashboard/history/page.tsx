@@ -1,19 +1,19 @@
 "use client";
 
 import { pctText, sampleText, type Weighted } from "../_weighted/Weighted";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiGet, apiPatch } from "@/lib/api";
 import { useMe } from "../layout";
 import { formatTime, getPlatformTimezone, isoDaysAgo } from "@/lib/time";
 import { Modal } from "../_employees/Modal";
 import { Stars } from "../_ratings/Stars";
 import { useRoleGate } from "../_routing/useRoleGate";
-import { ACTIVITY_COLUMNS, HISTORY_COLUMNS, KIND_LABEL, activityName, activityRows, buildHistorySheets, durationText, historyRows, type ActivityItem, type HistoryDay } from "./historyXlsx";
+import { HISTORY_COLUMNS, KIND_LABEL, TRACKER_COLUMNS, buildHistorySheets, durationText, historyRows, trackerName, trackerRows, type ActivityItem, type HistoryDay } from "./historyXlsx";
 
 const DAY_MS = 86_400_000;
 const spanDays = (from: string, to: string) => Math.round((new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / DAY_MS) + 1;
-const KIND_CHIP: Record<ActivityItem["kind"], string> = {
-  TASK: "bg-indigo-50 text-indigo-700", MEETING: "bg-sky-50 text-sky-700", HUDDLE: "bg-violet-50 text-violet-700", BREAK: "bg-amber-50 text-amber-700",
+const KIND_CHIP: Record<ActivityItem["kind"] | "ATTENDANCE", string> = {
+  ATTENDANCE: "bg-emerald-50 text-emerald-700", TASK: "bg-indigo-50 text-indigo-700", MEETING: "bg-sky-50 text-sky-700", HUDDLE: "bg-violet-50 text-violet-700", BREAK: "bg-amber-50 text-amber-700",
 };
 /** The activity timeline for any range: the server answers up to 93 days at a time, so longer ranges are read in pieces. */
 async function loadActivity(from: string, to: string): Promise<ActivityItem[]> {
@@ -245,6 +245,8 @@ function HistoryScreen() {
     date: r.date, loginAt: r.loginAt, logoutAt: r.logoutAt, productiveSeconds: r.productiveSeconds, onLeave: r.onLeave, leaveType: r.leaveType, autoClosed: r.autoClosed,
     taskDone: r.taskDone, taskTotal: r.taskTotal, arrival: r.arrival, arrivalMinutes: r.arrivalMinutes, lateReason: r.lateRemark,
   });
+  // the daily tracker rows: the attendance days (already loaded) and the activities, in one list (the screen, the CSV and the Excel file all use it)
+  const trackerList = useMemo(() => (activityItems && data ? trackerRows(activityItems, data.rows.map(toDay), getPlatformTimezone()) : null), [activityItems, data]); // eslint-disable-line react-hooks/exhaustive-deps
   async function exportExcel() {
     if (!data || excelBusy) return;
     setExcelBusy(true);
@@ -266,12 +268,11 @@ function HistoryScreen() {
   function exportCsv() {
     if (!data) return;
 
-    const tz = getPlatformTimezone();
     const asLine = (cells: (string | number)[]) => cells.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",");
-    const headers = view === "activity" ? [...ACTIVITY_COLUMNS] : [...HISTORY_COLUMNS];
+    const headers = view === "activity" ? [...TRACKER_COLUMNS] : [...HISTORY_COLUMNS];
     const lines =
       view === "activity"
-        ? activityRows(activityItems ?? []).map((it) => asLine([it.showDate ? it.date : "", formatTime(it.startedAt), it.endedAt ? formatTime(it.endedAt) : "", activityName(it, tz), durationText(it.seconds)]))
+        ? (trackerList ?? []).map((r) => asLine([r.showDate ? r.date : "", r.startedAt ? formatTime(r.startedAt) : "", r.endedAt ? formatTime(r.endedAt) : "", trackerName(r), durationText(r.seconds), r.remark]))
         : historyRows(data.rows.map(toDay)).map((l) => asLine([l.date, l.startIso ? formatTime(l.startIso) : "", l.endIso ? formatTime(l.endIso) : "", l.task, l.mins ?? "", l.remarks]));
 
     const csv = [headers.join(","), ...lines].join("\n");
@@ -337,7 +338,7 @@ function HistoryScreen() {
       )}
 
       <div role="tablist" aria-label="History view" className="mb-5 inline-flex rounded-xl bg-white p-1 shadow-[var(--shadow-card)]">
-        {([["attendance", "Attendance history"], ["activity", "Detailed activity"]] as const).map(([key, label]) => (
+        {([["attendance", "Attendance history"], ["activity", "Daily tracker"]] as const).map(([key, label]) => (
           <button
             key={key}
             role="tab"
@@ -354,39 +355,39 @@ function HistoryScreen() {
       {view === "activity" && (
         <div data-testid="activity-panel">
           {activityError && <div className="mb-4 rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-sm text-red-700">{activityError}</div>}
-          <p className="mb-3 text-xs text-slate-500">Every task, meeting, Team Huddle and break as its own row, in time order. Times are the recorded ones. A task shows the time its timer really ran (break and clock-out time taken out), so a task can overlap a meeting or huddle in time; the rows are not added together.</p>
+          <p className="mb-3 text-xs text-slate-500">Your day, in time order: attendance, then every task, break, meeting and Team Huddle as its own row. Times are the recorded ones. A task shows the time its timer really ran (break and clock-out time taken out), so a task can overlap a meeting or huddle; the rows are not added together. This is exactly what the Excel file contains.</p>
           <div className="rounded-2xl bg-white shadow-[var(--shadow-card)] overflow-x-auto">
-            <table className="w-full text-sm min-w-[640px]">
+            <table className="w-full text-sm min-w-[760px]">
               <thead>
                 <tr className="border-b border-indigo-50 bg-slate-50/60">
-                  {ACTIVITY_COLUMNS.map((h) => (
+                  {TRACKER_COLUMNS.map((h) => (
                     <th key={h} className={`px-4 py-3 font-medium text-slate-500 ${h === "Time Taken" ? "text-right" : "text-left"}`}>{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-indigo-50">
-                {activityItems && activityRows(activityItems).map((it, i) => {
+                {trackerList && trackerList.map((r, i) => {
                   const hhmm = { hour: "2-digit", minute: "2-digit" } as const;
-                  const sched = it.kind === "HUDDLE" && it.scheduledStart ? ` (scheduled ${formatTime(it.scheduledStart, hhmm)})` : "";
                   return (
-                    <tr key={`${it.startedAt}-${i}`} data-kind={it.kind} className={`hover:bg-indigo-50/60 ${it.showDate && i > 0 ? "border-t-2 border-indigo-100" : ""}`}>
+                    <tr key={`${r.date}-${r.startedAt}-${i}`} data-kind={r.kind} className={`hover:bg-indigo-50/60 ${r.showDate && i > 0 ? "border-t-2 border-indigo-100" : ""}`}>
                       <td className="px-4 py-2.5 whitespace-nowrap tabular-nums font-medium text-slate-900">
-                        {it.showDate ? new Date(`${it.date}T00:00:00Z`).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }) : ""}
+                        {r.showDate ? new Date(`${r.date}T00:00:00Z`).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }) : ""}
                       </td>
-                      <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-slate-600">{formatTime(it.startedAt, hhmm)}</td>
-                      <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-slate-600">{it.endedAt ? formatTime(it.endedAt, hhmm) : <span className="text-xs text-slate-400">{it.open ? "in progress" : "—"}</span>}</td>
+                      <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-slate-600">{r.startedAt ? formatTime(r.startedAt, hhmm) : <span className="text-slate-300">—</span>}</td>
+                      <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-slate-600">{r.endedAt ? formatTime(r.endedAt, hhmm) : r.startedAt ? <span className="text-xs text-slate-400">{r.open ? "in progress" : "—"}</span> : <span className="text-slate-300">—</span>}</td>
                       <td className="px-4 py-2.5 text-slate-800 [overflow-wrap:anywhere]">
-                        <span className={`mr-2 rounded-full px-2 py-0.5 text-[11px] font-medium ${KIND_CHIP[it.kind]}`}>{KIND_LABEL[it.kind]}</span>
-                        {it.name}{sched && <span className="text-xs text-slate-400">{sched}</span>}
+                        <span className={`mr-2 rounded-full px-2 py-0.5 text-[11px] font-medium ${KIND_CHIP[r.kind]}`}>{KIND_LABEL[r.kind]}</span>
+                        {r.title}
                       </td>
-                      <td className="px-4 py-2.5 text-right whitespace-nowrap tabular-nums font-medium text-slate-900">{it.seconds === null ? <span className="font-normal text-slate-300">—</span> : durationText(it.seconds)}</td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap tabular-nums font-medium text-slate-900">{r.seconds === null ? <span className="font-normal text-slate-300">—</span> : durationText(r.seconds)}</td>
+                      <td className="px-4 py-2.5 text-xs text-slate-600 [overflow-wrap:anywhere]">{r.remark || <span className="text-slate-300">—</span>}</td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-            {!activityItems && !activityError && <div className="skeleton m-4 h-24" aria-busy="true" />}
-            {activityItems && activityItems.length === 0 && <p className="px-6 py-10 text-center text-sm text-slate-400">No tasks, meetings, Team Huddles or breaks were recorded in this range.</p>}
+            {!trackerList && !activityError && <div className="skeleton m-4 h-24" aria-busy="true" />}
+            {trackerList && trackerList.length === 0 && <p className="px-6 py-10 text-center text-sm text-slate-400">No attendance, tasks, meetings, Team Huddles or breaks were recorded in this range.</p>}
           </div>
         </div>
       )}

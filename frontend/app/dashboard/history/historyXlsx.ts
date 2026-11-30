@@ -1,5 +1,5 @@
-// "My history": six columns only: Date, Start Time, End Time, Task, Mins, Remarks. ONE pure function (`historyRows`) decides every cell, and the table, the CSV
-// and the Excel file all read it, so they can never disagree. Nothing is invented: a value that was not recorded stays blank (a leave day has no start time
+// "My history". Two pure sets of rules: `historyRows` (the six-column ATTENDANCE table: Date, Start Time, End Time, Task, Mins, Remarks) and `trackerRows` (the DAILY
+// TRACKER below, also six columns; it is the one worksheet of the Excel export). The table and the CSV of each read the same function, so they can never disagree. Nothing is invented: a value that was not recorded stays blank (a leave day has no start time
 // and no minutes, never a made-up zero), and a remark is only built from facts the server already sent (arrival class, leave, auto-close, the reason the
 // person typed). Break, washroom, Team Huddle and the scores are NOT here; they stay in Reports and the detailed screens.
 import { secondsOfDay, type InfoSpec, type SheetSpec, type Value } from "../reports/_team/reportXlsx";
@@ -64,9 +64,11 @@ export function historyRows(days: HistoryDay[]): HistoryLine[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
-// DETAILED ACTIVITY: every task run, meeting, Team Huddle and break of a day as its own row (the server, GET /tracker/activity-log, lists them in time order
-// from the existing records). Five columns: Date | Start Time | End Time | Activity / Task Name | Time Taken. The date shows only on the first row of a day, the
-// kind is written in front of the name ("Task: ...", "Meeting: ...", "Team Huddle: ...", "Break: ..."), a missing end stays blank, nothing is added up here.
+// DAILY TRACKER: ONE chronological table (the screen, the CSV and the single "My History" Excel sheet all read it). Six columns:
+//   Date | Start Time | End Time | Task Name / Activity | Time Taken | Remarks
+// Rows: each day's ATTENDANCE row (the real clock-in and clock-out, with the arrival / leave remark), then every task stretch, break, meeting and Team Huddle
+// as its own row in time order. The server (GET /tracker/activity-log) lists the activities from the existing records; nothing here is estimated, added up or
+// merged. The date shows on the first row of each day only. A missing end or duration stays blank. The kind is written in front of the name.
 export type ActivityItem = {
   date: string;
   kind: "TASK" | "MEETING" | "HUDDLE" | "BREAK";
@@ -76,17 +78,12 @@ export type ActivityItem = {
   seconds: number | null;
   open: boolean;
   scheduledStart?: string | null;
+  remark?: string | null;
 };
-export const ACTIVITY_COLUMNS = ["Date", "Start Time", "End Time", "Activity / Task Name", "Time Taken"] as const;
-export const KIND_LABEL: Record<ActivityItem["kind"], string> = { TASK: "Task", MEETING: "Meeting", HUDDLE: "Team Huddle", BREAK: "Break" };
+export const TRACKER_COLUMNS = ["Date", "Start Time", "End Time", "Task Name / Activity", "Time Taken", "Remarks"] as const;
+export const KIND_LABEL: Record<ActivityItem["kind"] | "ATTENDANCE", string> = { TASK: "Task", MEETING: "Meeting", HUDDLE: "Team Huddle", BREAK: "Break", ATTENDANCE: "Attendance" };
 
 const clock = (iso: string, tz: string) => new Intl.DateTimeFormat("en-IN", { timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(iso));
-
-/** "Team Huddle: Morning huddle (scheduled 9:30 am)" — the kind is always written so the row is clear in a CSV or a filter. */
-export function activityName(it: ActivityItem, tz: string): string {
-  const sched = it.kind === "HUDDLE" && it.scheduledStart ? ` (scheduled ${clock(it.scheduledStart, tz)})` : "";
-  return `${KIND_LABEL[it.kind]}: ${it.name}${sched}`;
-}
 
 /** "1h 05m", "35m 10s", "45s". Blank when there is no recorded duration. */
 export function durationText(seconds: number | null): string {
@@ -98,54 +95,66 @@ export function durationText(seconds: number | null): string {
   return `${r}s`;
 }
 
-/** The rows in time order with the day marked on its FIRST row only (the screen and the file show the date once per day). */
-export function activityRows(items: ActivityItem[]): (ActivityItem & { showDate: boolean })[] {
-  const sorted = [...items].sort((a, b) => a.date.localeCompare(b.date) || a.startedAt.localeCompare(b.startedAt));
-  return sorted.map((it, i) => ({ ...it, showDate: i === 0 || sorted[i - 1].date !== it.date }));
+export type TrackerRow = {
+  date: string;
+  showDate: boolean;
+  kind: ActivityItem["kind"] | "ATTENDANCE";
+  /** the readable name, without the kind (the kind is shown beside it) */
+  title: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  seconds: number | null;
+  open: boolean;
+  remark: string;
+};
+
+/** "Team Huddle: Morning huddle" — the kind is always written so the row stays clear in a CSV, a filter or a printout. */
+export const trackerName = (r: Pick<TrackerRow, "kind" | "title">) => (r.kind === "ATTENDANCE" ? r.title : `${KIND_LABEL[r.kind]}: ${r.title}`);
+
+/**
+ * The tracker rows, oldest day first. For each day: the attendance row (only when the person clocked in or was on approved leave, never a placeholder), then
+ * the activities in time order. Days that have neither attendance nor activity produce nothing.
+ */
+export function trackerRows(items: ActivityItem[], days: HistoryDay[], tz: string): TrackerRow[] {
+  const dates = new Set<string>([...items.map((i) => i.date), ...days.filter((d) => d.loginAt || d.onLeave).map((d) => d.date)]);
+  const out: TrackerRow[] = [];
+  for (const date of [...dates].sort()) {
+    const day = days.find((d) => d.date === date);
+    const acts = items.filter((i) => i.date === date).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    const rows: Omit<TrackerRow, "showDate">[] = [];
+    if (day && (day.loginAt || day.onLeave)) {
+      const facts = [historyRemark(day), day.loginAt ? `Productive time ${durationText(Math.max(0, day.productiveSeconds))}` : ""].filter(Boolean);
+      rows.push({ date, kind: "ATTENDANCE", title: day.onLeave && !day.loginAt ? "Leave" : "Attendance", startedAt: day.loginAt, endedAt: day.logoutAt, seconds: null, open: !!day.loginAt && !day.logoutAt, remark: facts.join(" · ") });
+    }
+    for (const a of acts) {
+      const sched = a.kind === "HUDDLE" && a.scheduledStart ? `Scheduled start ${clock(a.scheduledStart, tz)}` : "";
+      rows.push({ date, kind: a.kind, title: a.name, startedAt: a.startedAt, endedAt: a.endedAt, seconds: a.seconds, open: a.open, remark: [sched, a.remark ?? ""].filter(Boolean).join(" · ") });
+    }
+    rows.forEach((r, i) => out.push({ ...r, showDate: i === 0 }));
+  }
+  return out;
 }
 
-export function buildActivitySheet(items: ActivityItem[], tz: string): SheetSpec {
-  const rows: Value[][] = activityRows(items).map((it) => [it.showDate ? it.date : null, secondsOfDay(it.startedAt, tz), it.endedAt ? secondsOfDay(it.endedAt, tz) : null, activityName(it, tz), it.seconds]);
+/** The ONE worksheet of the export, named "My History". Real Excel types: a date cell, time cells, a duration with seconds, text. */
+export function buildTrackerSheet(rows: TrackerRow[], tz: string): SheetSpec {
+  const cells: Value[][] = rows.map((r) => [r.showDate ? r.date : null, r.startedAt ? secondsOfDay(r.startedAt, tz) : null, r.endedAt ? secondsOfDay(r.endedAt, tz) : null, trackerName(r), r.seconds, r.remark]);
   return {
-    name: "Detailed Task History",
+    name: "My History",
     cols: [
       { header: "Date", kind: "date", width: 14 },
       { header: "Start Time", kind: "time", width: 12 },
       { header: "End Time", kind: "time", width: 12, note: "Blank = still going, or never ended (nothing is invented)." },
-      { header: "Activity / Task Name", width: 60, wrap: true },
-      { header: "Time Taken", kind: "duration_s", width: 13, note: "Recorded time: a task = its timer (break and clock-out time taken out); a meeting or huddle = your own join to leave; a break = its own duration." },
+      { header: "Task Name / Activity", width: 52, wrap: true },
+      { header: "Time Taken", kind: "duration_s", width: 13, note: "Recorded time: a task = its timer (break and clock-out time taken out); a meeting or huddle = your own join to leave; a break = its own duration. Blank on the attendance row." },
+      { header: "Remarks", width: 56, wrap: true },
     ],
-    rows,
+    rows: cells,
   };
 }
 
-export function buildHistorySheets(input: { from: string; to: string; days: HistoryDay[]; timezone: string; person?: string | null; exportedAt?: Date; activity?: ActivityItem[] }): { sheets: SheetSpec[]; info: InfoSpec } {
-  const tz = input.timezone;
-  const lines = historyRows(input.days);
-  const rows: Value[][] = lines.map((l) => [l.date, secondsOfDay(l.startIso, tz), secondsOfDay(l.endIso, tz), l.task, l.mins, l.remarks]);
-  const sheets: SheetSpec[] = [
-    {
-      name: "Attendance History",
-      cols: [
-        { header: "Date", kind: "date", width: 14 },
-        { header: "Start Time", kind: "time", width: 12 },
-        { header: "End Time", kind: "time", width: 12 },
-        { header: "Task", width: 18 },
-        { header: "Mins", kind: "int", width: 9, note: "Productive time in minutes. Blank = no clock-in that day." },
-        { header: "Remarks", width: 56, wrap: true },
-      ],
-      rows,
-    },
-  ];
-  if (input.activity) sheets.push(buildActivitySheet(input.activity, tz));
-  const info: InfoSpec = {
-    report: "My history",
-    period: `${input.from} to ${input.to}`,
-    filters: [["Attendance History columns", "Date, Start Time, End Time, Task, Mins, Remarks"], ...(input.activity ? ([["Detailed Task History columns", "Date, Start Time, End Time, Activity / Task Name, Time Taken (tasks, meetings, Team Huddles and breaks, each its own row)"]] as [string, string][]) : [])],
-    exportedAt: input.exportedAt ?? new Date(),
-    exportedBy: input.person ?? null,
-    timezone: tz,
-    totals: [["Days listed", rows.length], ...(input.activity ? ([["Activities listed", input.activity.length]] as [string, number][]) : [])],
-  };
+/** The export: ONE worksheet, no extra "Report info" sheet. */
+export function buildHistorySheets(input: { from: string; to: string; days: HistoryDay[]; activity: ActivityItem[]; timezone: string; person?: string | null; exportedAt?: Date }): { sheets: SheetSpec[]; info: InfoSpec } {
+  const sheets: SheetSpec[] = [buildTrackerSheet(trackerRows(input.activity, input.days, input.timezone), input.timezone)];
+  const info: InfoSpec = { report: "My History", period: `${input.from} to ${input.to}`, filters: [], exportedAt: input.exportedAt ?? new Date(), exportedBy: input.person ?? null, timezone: input.timezone, infoSheet: false };
   return { sheets, info };
 }

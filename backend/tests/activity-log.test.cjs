@@ -107,6 +107,14 @@ const PW = "Alg@12345678";
   ok("a huddle row is the person's own join to leave (15 min), with the scheduled start kept", !!morning && mins(morning) === 15 && !!morning.scheduledStart && Math.round((new Date(morning.startedAt) - new Date(morning.scheduledStart)) / 60000) === 5, morning);
   ok("a huddle never ended has no end time and no invented duration", !!lateH && lateH.endedAt === null && lateH.seconds === null && lateH.open === true, lateH);
 
+  console.log("\n## remarks are facts about the row");
+  ok("a running task says Still running", tasks[tasks.length - 1].remark === "Still running", tasks[tasks.length - 1].remark);
+  ok("a finished task stretch has no remark", tasks.slice(0, -1).every((t) => !t.remark));
+  ok("a corrected break says it was corrected and what was recorded", personal.remark === "Time corrected by Admin (recorded 10 min)", personal.remark);
+  ok("a discussion is marked as unscheduled", meetings.find((m) => /Discussion/.test(m.name)).remark === "Unscheduled discussion");
+  ok("a huddle never ended says no time is counted", /not recorded/.test(lateH.remark || ""), lateH.remark);
+  ok("a normal break and an ended huddle have no remark", !breaks.find((b) => b.name === "Lunch break").remark && !morning.remark);
+
   console.log("\n## order, rows and totals");
   ok("rows are in chronological order", items.every((it, i) => i === 0 || items[i - 1].startedAt <= it.startedAt), items.map((i) => i.startedAt));
   ok("every row carries its day (company time) for the screen to show the date once", items.every((i) => i.date === today));
