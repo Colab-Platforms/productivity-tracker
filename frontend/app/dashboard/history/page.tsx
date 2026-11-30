@@ -1,14 +1,14 @@
 "use client";
 
-import HuddleWord from "../_shell/HuddleWord";
-import { pctText, sampleText, completedText, type Weighted } from "../_weighted/Weighted";
+import { pctText, sampleText, type Weighted } from "../_weighted/Weighted";
 import { useCallback, useEffect, useState } from "react";
 import { apiGet, apiPatch } from "@/lib/api";
+import { useMe } from "../layout";
 import { formatTime, getPlatformTimezone, isoDaysAgo } from "@/lib/time";
-import { NO_REMARK, lateRemarkText } from "../reports/_team/lateRemark";
 import { Modal } from "../_employees/Modal";
 import { Stars } from "../_ratings/Stars";
 import { useRoleGate } from "../_routing/useRoleGate";
+import { HISTORY_COLUMNS, buildHistorySheets, historyRows, type HistoryDay } from "./historyXlsx";
 
 type DayTask = {
   id: string; title: string; description: string | null; weight: string; status: string; approvalStatus: string; rating: number | null; ratingComment: string | null;
@@ -181,6 +181,7 @@ function hm(total: number) {
 }
 
 function HistoryScreen() {
+  const me = useMe();
   const [data, setData] = useState<Data | null>(null);
   const [from, setFrom] = useState(isoDaysAgo(29));
   const [to, setTo] = useState(isoDaysAgo(0));
@@ -202,51 +203,36 @@ function HistoryScreen() {
 
   // CSV is built in the browser from data already on screen — no extra
   // endpoint, and what you export is exactly what you can see.
+  // Excel: every task of the person, date by date, plus the day-by-day summary. The tasks come from the same call the Daily Tasks date view uses (own tasks
+  // only), in pieces of 90 days because that call is limited to about three months at a time.
+  const [excelBusy, setExcelBusy] = useState(false);
+  const [excelError, setExcelError] = useState("");
+  const toDay = (r: Row): HistoryDay => ({
+    date: r.date, loginAt: r.loginAt, logoutAt: r.logoutAt, productiveSeconds: r.productiveSeconds, onLeave: r.onLeave, leaveType: r.leaveType, autoClosed: r.autoClosed,
+    taskDone: r.taskDone, taskTotal: r.taskTotal, arrival: r.arrival, arrivalMinutes: r.arrivalMinutes, lateReason: r.lateRemark,
+  });
+  async function exportExcel() {
+    if (!data || excelBusy) return;
+    setExcelBusy(true);
+    setExcelError("");
+    try {
+      const tz = getPlatformTimezone();
+      const { sheets, info } = buildHistorySheets({ from: data.from, to: data.to, days: data.rows.map(toDay), timezone: tz, person: me ? `${me.firstName} ${me.lastName}`.trim() : null });
+      const { downloadReportXlsx } = await import("../reports/_team/reportXlsx");
+      await downloadReportXlsx(`my-history-${data.from}-to-${data.to}.xlsx`, sheets, info);
+    } catch (e) {
+      setExcelError((e as Error).message || "Could not create the Excel file.");
+    } finally {
+      setExcelBusy(false);
+    }
+  }
+
   function exportCsv() {
     if (!data) return;
 
-    const headers = [
-      "Date",
-      "Clock in",
-      "Clock out",
-      "Productive",
-      "Break",
-      "Break as recorded",
-      "Break corrected by Admin",
-      "Washroom",
-      "Team Huddle",
-      "Breaks taken",
-      "Late by (min)",
-      "Late remark",
-      "Auto closed",
-      "On leave",
-      "Tasks done",
-      "Task score %",
-      "Overall Performance Score %",
-      "Avg rating (out of 5)",
-    ];
-
-    const lines = data.rows.map((r) =>
-      [
-        r.date,
-        r.loginAt ? formatTime(r.loginAt) : "",
-        r.logoutAt ? formatTime(r.logoutAt) : "",
-        hm(r.productiveSeconds),
-        hm(r.breakSeconds),
-        hm(r.breakRecordedSeconds ?? r.breakSeconds),
-        r.breakCorrected ? "yes" : "no",
-        hm(r.washroomSeconds ?? 0),
-        hm(r.huddleSeconds ?? 0),
-        r.breakCount,
-        r.wasLateLogin ? r.lateByMinutes : 0,
-        lateRemarkText({ arrival: r.arrival, loginAt: r.loginAt, arrivalMinutes: r.arrivalMinutes, lateReason: r.lateRemark }, getPlatformTimezone()),
-        r.autoClosed ? "yes" : "no",
-        r.onLeave ? r.leaveType ?? "yes" : "no",
-        `${r.taskDone}/${r.taskTotal}`,
-        r.taskPercent ?? "",
-        r.weighted?.percent ?? "N/A",
-        r.avgRating ?? "",
-      ]
+    const headers = [...HISTORY_COLUMNS];
+    const lines = historyRows(data.rows.map(toDay)).map((l) =>
+      [l.date, l.startIso ? formatTime(l.startIso) : "", l.endIso ? formatTime(l.endIso) : "", l.task, l.mins ?? "", l.remarks]
         .map((v) => `"${String(v).replace(/"/g, '""')}"`)
         .join(",")
     );
@@ -294,6 +280,16 @@ function HistoryScreen() {
           >
             Export CSV
           </button>
+          <button
+            onClick={() => void exportExcel()}
+            disabled={!data || excelBusy}
+            aria-busy={excelBusy}
+            data-testid="history-excel"
+            className="rounded-xl bg-indigo-600 text-white text-sm font-medium px-4 py-2 hover:bg-indigo-700 disabled:opacity-50"
+          >
+            {excelBusy ? "Preparing…" : "Download Excel"}
+          </button>
+          {excelError && <span role="alert" className="text-xs text-rose-600">{excelError}</span>}
         </div>
       </header>
 
@@ -332,133 +328,32 @@ function HistoryScreen() {
           </div>
 
           <div className="rounded-2xl bg-white shadow-[var(--shadow-card)] overflow-x-auto">
-            <table className="w-full text-sm min-w-[720px]">
+            <table className="w-full text-sm min-w-[640px]">
               <thead>
                 <tr className="border-b border-indigo-50 bg-slate-50/60">
-                  <th className="text-left px-5 py-3 font-medium text-slate-500">
-                    Date
-                  </th>
-                  <th className="text-left px-4 py-3 font-medium text-slate-500">
-                    In / out
-                  </th>
-                  <th className="text-right px-4 py-3 font-medium text-slate-500">
-                    Productive
-                  </th>
-                  <th className="text-right px-4 py-3 font-medium text-slate-500">
-                    Break
-                  </th>
-                  <th className="text-right px-4 py-3 font-medium text-slate-500" title="Washroom time is tracked on its own. It is not break time and does not use the break allowance.">
-                    Washroom
-                  </th>
-                  <th className="text-right px-4 py-3 font-medium text-slate-500">
-                    <HuddleWord />
-                  </th>
-                  <th className="text-right px-5 py-3 font-medium text-slate-500">
-                    Tasks
-                  </th>
+                  {HISTORY_COLUMNS.map((h) => (
+                    <th key={h} className={`px-4 py-3 font-medium text-slate-500 ${h === "Mins" ? "text-right" : "text-left"}`}>{h}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-indigo-50">
-                {data.rows.map((r) => {
-                  const hitTarget = r.productiveSeconds >= data.target;
-                  const overBreak = r.breakSeconds > data.breakBudget;
-
+                {historyRows(data.rows.map(toDay)).map((l) => {
+                  const hhmm = { hour: "2-digit", minute: "2-digit" } as const;
+                  const dayLabelText = new Date(`${l.date}T00:00:00Z`).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
                   return (
-                    <tr key={r.date} className="hover:bg-indigo-50/60/60">
-                      <td className="px-5 py-3">
-                        <button
-                          onClick={() => setOpenDay(r.date)}
-                          title="See the tasks for this day"
-                          className="text-left font-medium text-indigo-700 underline-offset-2 hover:underline"
-                        >
-                          {new Date(`${r.date}T00:00:00Z`).toLocaleDateString(
-                            "en-IN",
-                            { day: "numeric", month: "short", weekday: "short" }
-                          )}
-                        </button>
-                        <div className="flex gap-1.5 mt-0.5">
-                          {r.onLeave && (
-                            <span className="text-xs text-sky-600">
-                              on leave
-                            </span>
-                          )}
-                          {(r.arrival === "LATE" || r.arrival === "HALF_DAY") && (
-                            <span className={`text-xs ${r.lateRemark ? "text-amber-700" : "text-slate-400"}`} title={r.lateRemark ?? NO_REMARK}>
-                              {r.arrival === "HALF_DAY" ? "Half Day" : "Late"}: {r.lateRemark ? (r.lateRemark.length > 50 ? r.lateRemark.slice(0, 50) + "…" : r.lateRemark) : NO_REMARK}
-                            </span>
-                          )}
-                          {r.autoClosed && (
-                            <span className="text-xs text-slate-400">
-                              auto-closed
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-slate-600 tabular-nums">
-                        {r.loginAt
-                          ? formatTime(r.loginAt, {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })
-                          : "—"}
-                        {" – "}
-                        {r.logoutAt
-                          ? formatTime(r.logoutAt, {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })
-                          : "—"}
-                        {r.wasLateLogin && (
-                          <span className="ml-1.5 text-xs text-amber-600">
-                            +{r.lateByMinutes}m
-                          </span>
-                        )}
-                      </td>
-                      <td
-                        className={`px-4 py-3 text-right tabular-nums font-medium ${
-                          hitTarget ? "text-emerald-700" : "text-slate-900"
-                        }`}
-                      >
-                        {hm(r.productiveSeconds)}
-                      </td>
-                      <td
-                        className={`px-4 py-3 text-right tabular-nums ${
-                          overBreak ? "text-red-600 font-medium" : "text-slate-600"
-                        }`}
-                      >
-                        {hm(r.breakSeconds)}
-                        <span className="text-xs text-slate-400">
-                          {" "}
-                          ·{r.breakCount}
-                        </span>
-                        {r.breakCorrected && (
-                          <div className="text-xs font-normal text-amber-700" title="An Admin corrected this day's break. The recorded value is kept and can be restored.">
-                            Corrected · recorded {hm(r.breakRecordedSeconds ?? 0)}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-slate-600">{(r.washroomSeconds ?? 0) > 0 ? hm(r.washroomSeconds ?? 0) : <span className="text-slate-300">—</span>}</td>
-                      <td className="px-4 py-3 text-right text-slate-600 tabular-nums">
-                        {(r.huddleSeconds ?? 0) > 0 ? hm(r.huddleSeconds ?? 0) : <span className="text-slate-300">—</span>}
-                      </td>
-                      <td className="px-5 py-3 text-right tabular-nums text-slate-600">
-                        {r.taskTotal === 0 ? (
-                          "—"
+                    <tr key={l.date} className="hover:bg-indigo-50/60">
+                      <td className="px-4 py-3 whitespace-nowrap tabular-nums text-slate-900">{dayLabelText}</td>
+                      <td className="px-4 py-3 whitespace-nowrap tabular-nums text-slate-600">{l.startIso ? formatTime(l.startIso, hhmm) : "—"}</td>
+                      <td className="px-4 py-3 whitespace-nowrap tabular-nums text-slate-600">{l.endIso ? formatTime(l.endIso, hhmm) : "—"}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {l.task ? (
+                          <button onClick={() => setOpenDay(l.date)} title="See the tasks for this day" className="text-left font-medium text-indigo-700 underline-offset-2 hover:underline">{l.task}</button>
                         ) : (
-                          <>
-                            {r.taskDone}/{r.taskTotal}
-                            <span className="ml-1.5 text-xs text-slate-400">
-                              {r.taskPercent}%
-                            </span>
-                            {r.weighted && <span className="ml-1.5 text-xs text-indigo-700" title={`Overall Performance Score: ${completedText(r.weighted)}`}>score {pctText(r.weighted)} {sampleText(r.weighted)}</span>}
-                            {r.avgRating != null && (
-                              <span className="ml-1.5 text-xs text-amber-600" title={`Average of ${r.ratedCount} star rating${r.ratedCount === 1 ? "" : "s"} from your manager`}>
-                                ★ {r.avgRating}
-                              </span>
-                            )}
-                          </>
+                          <span className="text-slate-300">—</span>
                         )}
                       </td>
+                      <td className="px-4 py-3 text-right tabular-nums font-medium text-slate-900">{l.mins ?? <span className="font-normal text-slate-300">—</span>}</td>
+                      <td className="px-4 py-3 text-slate-600 [overflow-wrap:anywhere]">{l.remarks || <span className="text-slate-300">—</span>}</td>
                     </tr>
                   );
                 })}
