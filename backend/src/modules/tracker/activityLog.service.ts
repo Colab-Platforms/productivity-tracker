@@ -1,0 +1,59 @@
+// MY DETAILED ACTIVITY (read-only, own data only): the person's tasks (from the automatic task timer), meetings, Team Huddles and breaks for a date range, each
+// as its own row in time order. Nothing is written or recalculated; it reads the existing attendance, break, task-timer, meeting and huddle records.
+import { prisma } from "../../lib/prisma.js";
+import { parseIsoDay } from "../../lib/dates.js";
+import { getContext } from "./tracker.service.js";
+import { huddlesForSession } from "../meetings/participation.service.js";
+import { deletionsReady } from "../tasks/tasks.deleted.js";
+import { taskIntervalsFor, timerReady, timersFor } from "../tasks/tasks.timer.js";
+import { buildActivity, type HuddleInput } from "./activityLog.logic.js";
+
+const MAX_DAYS = 93;
+const DAY_MS = 86_400_000;
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+
+export async function getActivityLog(userId: string, fromStr: string, toStr: string) {
+  const ctx = await getContext(userId);
+  const from = parseIsoDay(fromStr);
+  const to = parseIsoDay(toStr);
+  if (to.getTime() < from.getTime()) throw new Error("BAD_RANGE");
+  if ((to.getTime() - from.getTime()) / DAY_MS + 1 > MAX_DAYS) throw new Error("RANGE_TOO_LONG");
+  const now = new Date();
+
+  const sessions = await prisma.workSession.findMany({
+    where: { userId, date: { gte: new Date(from.getTime() - DAY_MS), lte: new Date(to.getTime() + DAY_MS) } },
+    include: {
+      breaks: { orderBy: { startedAt: "asc" } },
+      // a meeting that never ran (an unanswered or declined invite) was never work
+      meetings: { where: { approvalStatus: "APPROVED", startedAt: { not: null } }, orderBy: { startedAt: "asc" } },
+    },
+  });
+
+  const huddleById = new Map<string, HuddleInput>();
+  for (const s of sessions) {
+    for (const h of await huddlesForSession(userId, s.loginAt, s.logoutAt, now)) huddleById.set(h.id, { id: h.id, title: h.title, startsAt: h.startsAt, joinedAt: h.joinedAt, leftAt: h.leftAt });
+  }
+
+  // Tasks: every task that has a timer session near the range, with the stretches it was really running (break and clock-out time already out).
+  let tasks: { taskId: string; title: string; intervals: [number, number][]; runningNow: boolean }[] = [];
+  if (await timerReady()) {
+    const ids = (await prisma.$queryRaw<{ id: string }[]>`select distinct "taskId"::text as id from task_work_sessions where "userId" = ${userId}::uuid and "startedAt" >= ${new Date(from.getTime() - 2 * DAY_MS)} and "startedAt" < ${new Date(to.getTime() + 2 * DAY_MS)}`).map((r) => r.id);
+    if (ids.length > 0) {
+      const rows = await prisma.dailyTask.findMany({
+        where: { id: { in: ids }, userId, carryCount: { gte: 0 }, ...((await deletionsReady()) ? { deletion: { is: null } } : {}) },
+        select: { id: true, userId: true, title: true, status: true, completedAt: true },
+      });
+      const [intervals, timers] = await Promise.all([taskIntervalsFor(rows, now), timersFor(rows, now)]);
+      tasks = rows.map((r) => ({ taskId: r.id, title: r.title, intervals: intervals.get(r.id) ?? [], runningNow: timers.get(r.id)?.running ?? false }));
+    }
+  }
+
+  const items = buildActivity({
+    tasks,
+    breaks: sessions.flatMap((s) => s.breaks.map((b) => ({ id: b.id, breakType: String(b.breakType), reason: b.reason, startedAt: b.startedAt, endedAt: b.endedAt, correctedDurationSeconds: b.correctedDurationSeconds, durationSeconds: b.durationSeconds }))),
+    meetings: sessions.flatMap((s) => s.meetings.filter((m) => m.startedAt).map((m) => ({ id: m.id, title: m.title?.trim() || "Meeting", startedAt: m.startedAt as Date, endedAt: m.endedAt }))),
+    huddles: [...huddleById.values()],
+    now, tz: ctx.timezone, from: iso(from), to: iso(to),
+  });
+  return { range: { from: iso(from), to: iso(to) }, timezone: ctx.timezone, serverNow: now.toISOString(), items };
+}

@@ -114,6 +114,11 @@ export async function timersFor(rows: Row[], now = new Date()): Promise<Map<stri
   return (await compute(rows, now)).byTask;
 }
 
+/** The stretches each task was really running (sessions inside clock-in time, break and washroom time taken out). Keyed by task id. Read-only. */
+export async function taskIntervalsFor(rows: Row[], now = new Date()): Promise<Map<string, Interval[]>> {
+  return (await compute(rows, now)).intervals;
+}
+
 /** Rows with their timer attached under `timer` (older rows and a missing table read as Not tracked). */
 export async function attachTimers<T extends Row>(rows: T[], now = new Date()): Promise<(T & { timer: TaskTimer })[]> {
   const m = await timersFor(rows, now);

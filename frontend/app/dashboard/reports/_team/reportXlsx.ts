@@ -9,12 +9,13 @@
 //   date      "YYYY-MM-DD"            -> a date cell shown as 06 Nov 2026
 //   time      seconds since midnight  -> a time cell shown as 10:04 AM
 //   duration  seconds                 -> a duration cell shown as 7:05 (hours:minutes, may pass 24 h)
+//   duration_s seconds                -> the same shown as 0:05:20 (with seconds, for short activities)
 //   int / decimal / percent           -> numbers (a percent is given as 87.5 and stored as 0.875)
 // Blank stays blank: a missing value is an empty cell, never a made-up zero. Text is written as text, so a name starting with = + - @ is
 // never run as a formula (exceljs stores strings as strings).
 
 export type Value = string | number | null;
-export type Kind = "text" | "date" | "time" | "duration" | "int" | "decimal" | "percent";
+export type Kind = "text" | "date" | "time" | "duration" | "duration_s" | "int" | "decimal" | "percent";
 
 export type Col = {
   header: string;
@@ -48,7 +49,7 @@ export type InfoSpec = {
 export const BRAND = "FF0D9E76";
 const ACCENT = "FF2F3EB0";
 export const BORDER = "FFD9DCF0";
-export const FORMAT: Record<Kind, string | undefined> = { text: undefined, date: "dd mmm yyyy", time: "h:mm AM/PM", duration: "[h]:mm", int: "0", decimal: "0.00", percent: "0.0%" };
+export const FORMAT: Record<Kind, string | undefined> = { text: undefined, date: "dd mmm yyyy", time: "h:mm AM/PM", duration: "[h]:mm", duration_s: "[h]:mm:ss", int: "0", decimal: "0.00", percent: "0.0%" };
 
 export function columnLetter(index: number): string {
   let n = index + 1;
@@ -91,6 +92,7 @@ export function cellValue(v: Value, kind: Kind): string | number | Date | null {
     }
     case "time":
     case "duration":
+    case "duration_s":
       return typeof v === "number" ? v / 86400 : String(v); // text such as "Working" stays text
     case "percent":
       return typeof v === "number" ? v / 100 : String(v);

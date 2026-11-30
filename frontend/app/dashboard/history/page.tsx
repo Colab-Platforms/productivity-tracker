@@ -8,7 +8,26 @@ import { formatTime, getPlatformTimezone, isoDaysAgo } from "@/lib/time";
 import { Modal } from "../_employees/Modal";
 import { Stars } from "../_ratings/Stars";
 import { useRoleGate } from "../_routing/useRoleGate";
-import { HISTORY_COLUMNS, buildHistorySheets, historyRows, type HistoryDay } from "./historyXlsx";
+import { ACTIVITY_COLUMNS, HISTORY_COLUMNS, KIND_LABEL, activityName, activityRows, buildHistorySheets, durationText, historyRows, type ActivityItem, type HistoryDay } from "./historyXlsx";
+
+const DAY_MS = 86_400_000;
+const spanDays = (from: string, to: string) => Math.round((new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / DAY_MS) + 1;
+const KIND_CHIP: Record<ActivityItem["kind"], string> = {
+  TASK: "bg-indigo-50 text-indigo-700", MEETING: "bg-sky-50 text-sky-700", HUDDLE: "bg-violet-50 text-violet-700", BREAK: "bg-amber-50 text-amber-700",
+};
+/** The activity timeline for any range: the server answers up to 93 days at a time, so longer ranges are read in pieces. */
+async function loadActivity(from: string, to: string): Promise<ActivityItem[]> {
+  const out: ActivityItem[] = [];
+  let cursor = new Date(`${from}T00:00:00Z`).getTime();
+  const last = new Date(`${to}T00:00:00Z`).getTime();
+  while (cursor <= last) {
+    const end = Math.min(cursor + 92 * DAY_MS, last);
+    const part = await apiGet<{ items: ActivityItem[] }>(`/tracker/activity-log?from=${new Date(cursor).toISOString().slice(0, 10)}&to=${new Date(end).toISOString().slice(0, 10)}`);
+    out.push(...part.items);
+    cursor = end + DAY_MS;
+  }
+  return out;
+}
 
 type DayTask = {
   id: string; title: string; description: string | null; weight: string; status: string; approvalStatus: string; rating: number | null; ratingComment: string | null;
@@ -201,6 +220,21 @@ function HistoryScreen() {
     load();
   }, [load]);
 
+  // Two views of the same record: the attendance table (one row a day) and the detailed activity timeline (every task, meeting, Team Huddle and break).
+  const [view, setView] = useState<"attendance" | "activity">("attendance");
+  const [activity, setActivity] = useState<{ key: string; items: ActivityItem[] } | null>(null);
+  const [activityError, setActivityError] = useState("");
+  const rangeKey = `${from}|${to}`;
+  useEffect(() => {
+    if (view !== "activity") return;
+    let live = true;
+    loadActivity(from, to)
+      .then((items) => { if (live) { setActivity({ key: rangeKey, items }); setActivityError(""); } })
+      .catch((e: Error) => { if (live) setActivityError(e.message || "Could not load the detailed activity"); });
+    return () => { live = false; };
+  }, [view, from, to, rangeKey]);
+  const activityItems = activity && activity.key === rangeKey ? activity.items : null;
+
   // CSV is built in the browser from data already on screen — no extra
   // endpoint, and what you export is exactly what you can see.
   // Excel: every task of the person, date by date, plus the day-by-day summary. The tasks come from the same call the Daily Tasks date view uses (own tasks
@@ -217,7 +251,9 @@ function HistoryScreen() {
     setExcelError("");
     try {
       const tz = getPlatformTimezone();
-      const { sheets, info } = buildHistorySheets({ from: data.from, to: data.to, days: data.rows.map(toDay), timezone: tz, person: me ? `${me.firstName} ${me.lastName}`.trim() : null });
+      // the detailed sheet always holds the same range as the attendance sheet (read now, so the file never depends on which view is open)
+      const items = activityItems ?? (await loadActivity(data.from, data.to));
+      const { sheets, info } = buildHistorySheets({ from: data.from, to: data.to, days: data.rows.map(toDay), timezone: tz, person: me ? `${me.firstName} ${me.lastName}`.trim() : null, activity: items });
       const { downloadReportXlsx } = await import("../reports/_team/reportXlsx");
       await downloadReportXlsx(`my-history-${data.from}-to-${data.to}.xlsx`, sheets, info);
     } catch (e) {
@@ -230,12 +266,13 @@ function HistoryScreen() {
   function exportCsv() {
     if (!data) return;
 
-    const headers = [...HISTORY_COLUMNS];
-    const lines = historyRows(data.rows.map(toDay)).map((l) =>
-      [l.date, l.startIso ? formatTime(l.startIso) : "", l.endIso ? formatTime(l.endIso) : "", l.task, l.mins ?? "", l.remarks]
-        .map((v) => `"${String(v).replace(/"/g, '""')}"`)
-        .join(",")
-    );
+    const tz = getPlatformTimezone();
+    const asLine = (cells: (string | number)[]) => cells.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",");
+    const headers = view === "activity" ? [...ACTIVITY_COLUMNS] : [...HISTORY_COLUMNS];
+    const lines =
+      view === "activity"
+        ? activityRows(activityItems ?? []).map((it) => asLine([it.showDate ? it.date : "", formatTime(it.startedAt), it.endedAt ? formatTime(it.endedAt) : "", activityName(it, tz), durationText(it.seconds)]))
+        : historyRows(data.rows.map(toDay)).map((l) => asLine([l.date, l.startIso ? formatTime(l.startIso) : "", l.endIso ? formatTime(l.endIso) : "", l.task, l.mins ?? "", l.remarks]));
 
     const csv = [headers.join(","), ...lines].join("\n");
     const url = URL.createObjectURL(
@@ -244,7 +281,7 @@ function HistoryScreen() {
 
     const a = document.createElement("a");
     a.href = url;
-    a.download = `my-history-${data.from}-to-${data.to}.csv`;
+    a.download = `my-history${view === "activity" ? "-activity" : ""}-${data.from}-to-${data.to}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -275,7 +312,7 @@ function HistoryScreen() {
           />
           <button
             onClick={exportCsv}
-            disabled={!data || data.rows.length === 0}
+            disabled={view === "activity" ? !activityItems || activityItems.length === 0 : !data || data.rows.length === 0}
             className="rounded-xl border border-indigo-200 text-slate-700 text-sm font-medium px-4 py-2 hover:bg-indigo-50/60 disabled:opacity-40"
           >
             Export CSV
@@ -299,7 +336,62 @@ function HistoryScreen() {
         </div>
       )}
 
-      {data && (
+      <div role="tablist" aria-label="History view" className="mb-5 inline-flex rounded-xl bg-white p-1 shadow-[var(--shadow-card)]">
+        {([["attendance", "Attendance history"], ["activity", "Detailed activity"]] as const).map(([key, label]) => (
+          <button
+            key={key}
+            role="tab"
+            aria-selected={view === key}
+            data-testid={`history-tab-${key}`}
+            onClick={() => setView(key)}
+            className={`rounded-lg px-4 py-1.5 text-sm font-medium ${view === key ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-indigo-50/60"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === "activity" && (
+        <div data-testid="activity-panel">
+          {activityError && <div className="mb-4 rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-sm text-red-700">{activityError}</div>}
+          <p className="mb-3 text-xs text-slate-500">Every task, meeting, Team Huddle and break as its own row, in time order. Times are the recorded ones. A task shows the time its timer really ran (break and clock-out time taken out), so a task can overlap a meeting or huddle in time; the rows are not added together.</p>
+          <div className="rounded-2xl bg-white shadow-[var(--shadow-card)] overflow-x-auto">
+            <table className="w-full text-sm min-w-[640px]">
+              <thead>
+                <tr className="border-b border-indigo-50 bg-slate-50/60">
+                  {ACTIVITY_COLUMNS.map((h) => (
+                    <th key={h} className={`px-4 py-3 font-medium text-slate-500 ${h === "Time Taken" ? "text-right" : "text-left"}`}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-indigo-50">
+                {activityItems && activityRows(activityItems).map((it, i) => {
+                  const hhmm = { hour: "2-digit", minute: "2-digit" } as const;
+                  const sched = it.kind === "HUDDLE" && it.scheduledStart ? ` (scheduled ${formatTime(it.scheduledStart, hhmm)})` : "";
+                  return (
+                    <tr key={`${it.startedAt}-${i}`} data-kind={it.kind} className={`hover:bg-indigo-50/60 ${it.showDate && i > 0 ? "border-t-2 border-indigo-100" : ""}`}>
+                      <td className="px-4 py-2.5 whitespace-nowrap tabular-nums font-medium text-slate-900">
+                        {it.showDate ? new Date(`${it.date}T00:00:00Z`).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" }) : ""}
+                      </td>
+                      <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-slate-600">{formatTime(it.startedAt, hhmm)}</td>
+                      <td className="px-4 py-2.5 whitespace-nowrap tabular-nums text-slate-600">{it.endedAt ? formatTime(it.endedAt, hhmm) : <span className="text-xs text-slate-400">{it.open ? "in progress" : "—"}</span>}</td>
+                      <td className="px-4 py-2.5 text-slate-800 [overflow-wrap:anywhere]">
+                        <span className={`mr-2 rounded-full px-2 py-0.5 text-[11px] font-medium ${KIND_CHIP[it.kind]}`}>{KIND_LABEL[it.kind]}</span>
+                        {it.name}{sched && <span className="text-xs text-slate-400">{sched}</span>}
+                      </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap tabular-nums font-medium text-slate-900">{it.seconds === null ? <span className="font-normal text-slate-300">—</span> : durationText(it.seconds)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {!activityItems && !activityError && <div className="skeleton m-4 h-24" aria-busy="true" />}
+            {activityItems && activityItems.length === 0 && <p className="px-6 py-10 text-center text-sm text-slate-400">No tasks, meetings, Team Huddles or breaks were recorded in this range.</p>}
+          </div>
+        </div>
+      )}
+
+      {view === "attendance" && data && (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
             {[

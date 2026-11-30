@@ -1,6 +1,7 @@
 import { Router, type Response } from "express";
 import * as tracker from "./tracker.service.js";
 import { getTimesheet } from "./timesheet.service.js";
+import { getActivityLog } from "./activityLog.service.js";
 import { requireAuth, requireRole } from "../../middlewares/auth.js";
 import { guardUuidParams, isBadInput } from "../../lib/params.js";
 import { LateRemarkRequired } from "./lateRemarks.js";
@@ -261,6 +262,17 @@ router.get("/timesheet", async (req, res) => {
         typeof req.query.to === "string" ? req.query.to : undefined
       )
     );
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+// My detailed activity: every task run, meeting, Team Huddle and break as its own row, in time order. Own data only, read-only.
+router.get("/activity-log", async (req, res) => {
+  try {
+    const from = typeof req.query.from === "string" ? req.query.from : "";
+    const to = typeof req.query.to === "string" ? req.query.to : "";
+    res.json(await getActivityLog(req.user!.userId, from, to));
   } catch (error) {
     fail(res, error);
   }
