@@ -657,6 +657,11 @@ export async function getAttendanceReport(
       absent,
       notYet: notYetIn, // already inside `absent`: shown as a footnote, never added on top
       workingDays: counted,
+      // person-days that are NOT working days for the attendance figures, so the card can say why two people's working days differ
+      // late days = first clock-in after 09:45 (Late or Half Day arrival). Shown beside Attendance %, which is NOT affected by it (hours decide a half day)
+      lateDays: rows.filter((r) => r.arrival === "LATE" || r.arrival === "HALF_DAY").length,
+      leaveDays: rows.filter((r) => r.status === "LEAVE").length,
+      holidayDays: rows.filter((r) => r.status === "HOLIDAY").length,
       attendancePct: counted > 0 ? round2(((present + halfDay * 0.5) / counted) * 100) : null,
       totalWorkedHours: round1(totalWorked),
       avgWorkedHours: workedRows.length > 0 ? round1(totalWorked / workedRows.length) : null,

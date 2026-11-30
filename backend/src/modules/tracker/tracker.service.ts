@@ -624,6 +624,10 @@ export async function closeStaleMeetings(): Promise<number> {
 // the multiple only leaves room for a long lunch before we assume the person
 // simply forgot to press "end break".
 const STALE_BREAK_BUDGET_MULTIPLE = 2;
+// A break nobody ended is credited as ONE whole break time (not the whole 2x wait): nobody knows how long it really lasted, and the person most likely went
+// back to work without pressing End. Counting two hours silently removed an hour of real work and turned full days into half days. The row stays flagged
+// (autoClosed) so it can be confirmed and, if wrong, corrected by an Admin in Break Management (the recorded value is kept).
+const STALE_BREAK_CREDIT_MULTIPLE = 1;
 
 // Run on a timer, same idea as closeStaleMeetings: a break left open past the
 // limit is closed and credited only up to the limit. The hours after that were
@@ -660,12 +664,13 @@ export async function closeStaleBreaks(): Promise<number> {
       DEFAULTS.breakBudgetMinutes;
     const limitMs = budget * STALE_BREAK_BUDGET_MULTIPLE * 60_000;
     if (now - b.startedAt.getTime() < limitMs) continue;
+    const creditMs = budget * STALE_BREAK_CREDIT_MULTIPLE * 60_000;
 
     await prisma.trackerBreak.update({
       where: { id: b.id },
       data: {
-        endedAt: new Date(b.startedAt.getTime() + limitMs),
-        durationSeconds: Math.floor(limitMs / 1000),
+        endedAt: new Date(b.startedAt.getTime() + creditMs),
+        durationSeconds: Math.floor(creditMs / 1000),
         autoClosed: true,
       },
     });

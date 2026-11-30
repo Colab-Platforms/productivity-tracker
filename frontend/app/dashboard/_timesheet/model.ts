@@ -73,7 +73,7 @@ export function buildDayModel(day: TsDay, tz: string, schedule: TsSchedule, nowM
   const isDiscussionRow = (b: { breakType: string; reason?: string | null }) => b.breakType === "OTHER" && String(b.reason ?? "").startsWith("Discussion: ");
   const breaks = s.breaks
     .filter((b) => !isDiscussionRow(b))
-    .map((b) => ({ start: Date.parse(b.startedAt), end: b.endedAt ? Date.parse(b.endedAt) : finish, label: BREAK_LABEL[b.breakType] ?? b.breakType, washroom: b.breakType === "WASHROOM" }))
+    .map((b) => ({ start: Date.parse(b.startedAt), end: b.endedAt ? Date.parse(b.endedAt) : finish, label: BREAK_LABEL[b.breakType] ?? b.breakType, washroom: b.breakType === "WASHROOM", auto: b.autoClosed === true && b.breakType !== "OTHER" }))
     .map((b) => ({ ...b, start: Math.max(b.start, login), end: Math.min(b.end, finish) }))
     .filter((b) => b.end > b.start)
     .sort((a, z) => a.start - z.start);
@@ -99,7 +99,7 @@ export function buildDayModel(day: TsDay, tz: string, schedule: TsSchedule, nowM
     } else segs.push({ kind: "work", start: w.start, end: w.end, label: "Working time" });
   }
   // Tea / Lunch / Personal are breaks; Washroom is its own neutral kind (not break time, not productive time).
-  for (const b of breaks) segs.push(b.washroom ? { kind: "washroom", start: b.start, end: b.end, label: "Washroom" } : { kind: "break", start: b.start, end: b.end, label: `${b.label} break` });
+  for (const b of breaks) segs.push(b.washroom ? { kind: "washroom", start: b.start, end: b.end, label: "Washroom" } : { kind: "break", start: b.start, end: b.end, label: b.auto ? `${b.label} break (not ended: counted as the break time, ask your manager to confirm)` : `${b.label} break` });
 
   // --- late (only what the tracker recorded) -------------------------------------------------------
   let lateStart: number | null = null;
