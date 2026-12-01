@@ -81,7 +81,7 @@ export default function AssignedToMe({ onCount }: { onCount?: (n: number) => voi
                     Assigned by {t.assignedBy || "your manager"}{t.project ? ` · ${t.project}` : ""}{t.due ? ` · due ${dayLabel(t.due)}` : ""}
                   </p>
                   <p className="mt-0.5 text-xs text-slate-400" data-testid="assigned-dates">Assigned {dayLabel(t.assignedOn.slice(0, 10))}{t.rating ? ` · manager rating ${t.rating}/5` : ""}</p>
-                  <TaskTimer timer={t.timer} status={t.stage === "IN_PROGRESS" ? "IN_PROGRESS" : t.stage === "TODO" ? "PENDING" : "COMPLETED"} onStale={() => void load()} />
+                  <TaskTimer timer={t.timer} status={t.stage === "IN_PROGRESS" ? "IN_PROGRESS" : t.stage === "TODO" ? "PENDING" : "COMPLETED"} onStale={() => void load()} taskId={t.id} />
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {t.overdue && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700">Overdue</span>}

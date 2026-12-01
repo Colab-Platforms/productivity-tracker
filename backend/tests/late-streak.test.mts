@@ -1,13 +1,13 @@
-// Arrival rule 9:45 / 10:00 and the 3-late-working-days-in-a-row rule (pure).
+// Arrival rule 9:45 / 10:15 and the 3-late-working-days-in-a-row rule (pure).
 import { ARRIVAL_RULES, classifyArrival, lateStreakHalfDays } from "../src/modules/team-attendance/arrival.logic.js";
 let pass = 0, fail = 0;
 const ok = (n: string, c: boolean, x?: unknown) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (c ? "" : "  -> " + JSON.stringify(x))); };
 const at = (hhmm: string) => new Date(Date.UTC(2026, 10, 9, ...(hhmm.split(":").map(Number) as [number, number])) - 330 * 60000); // IST wall clock
 const c = (t: string) => classifyArrival(at(t), "Asia/Kolkata");
-ok("limits are 09:45 and 10:00", ARRIVAL_RULES.presentUntil === "09:45" && ARRIVAL_RULES.lateUntil === "10:00");
+ok("limits are 09:45 and 10:15", ARRIVAL_RULES.presentUntil === "09:45" && ARRIVAL_RULES.lateUntil === "10:15");
 ok("9:30 and 9:45 are on time", c("09:30") === "PRESENT" && c("09:45") === "PRESENT");
-ok("9:46 and 10:00 are late", c("09:46") === "LATE" && c("10:00") === "LATE");
-ok("10:01 is a half day (was 10:15)", c("10:01") === "HALF_DAY" && c("10:15") === "HALF_DAY");
+ok("9:46, 10:00 and 10:15 are late", c("09:46") === "LATE" && c("10:00") === "LATE" && c("10:15") === "LATE");
+ok("10:16 is a half day", c("10:16") === "HALF_DAY" && c("11:00") === "HALF_DAY");
 const S = (...codes: (string | null)[]) => codes.map((code, i) => ({ date: `2026-11-${String(i + 2).padStart(2, "0")}`, code }));
 const d = (n: number) => `2026-11-${String(n + 1).padStart(2, "0")}`;
 ok("late, late, late: only the 3rd becomes a half day", [...lateStreakHalfDays(S("LATE", "LATE", "LATE"))].join() === d(3));

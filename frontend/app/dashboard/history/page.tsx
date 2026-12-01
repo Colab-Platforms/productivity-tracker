@@ -8,7 +8,7 @@ import { formatTime, getPlatformTimezone, isoDaysAgo } from "@/lib/time";
 import { Modal } from "../_employees/Modal";
 import { Stars } from "../_ratings/Stars";
 import { useRoleGate } from "../_routing/useRoleGate";
-import { KIND_LABEL, TRACKER_COLUMNS, buildHistorySheets, durationText, trackerName, trackerRows, type ActivityItem } from "./historyXlsx";
+import { KIND_LABEL, TRACKER_COLUMNS, buildHistorySheets, durationText, halfDayNotes, trackerName, trackerRows, type ActivityItem } from "./historyXlsx";
 
 const DAY_MS = 86_400_000;
 const KIND_CHIP: Record<ActivityItem["kind"], string> = {
@@ -236,7 +236,7 @@ function HistoryScreen() {
   const [excelBusy, setExcelBusy] = useState(false);
   const [excelError, setExcelError] = useState("");
   // the daily tracker rows: the attendance days (already loaded) and the activities, in one list (the screen, the CSV and the Excel file all use it)
-  const trackerList = useMemo(() => (activityItems && data ? trackerRows(activityItems, getPlatformTimezone()) : null), [activityItems, data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const trackerList = useMemo(() => (activityItems && data ? trackerRows(activityItems, getPlatformTimezone(), halfDayNotes(data.rows)) : null), [activityItems, data]); // eslint-disable-line react-hooks/exhaustive-deps
   async function exportExcel() {
     if (!data || excelBusy) return;
     setExcelBusy(true);
@@ -245,7 +245,7 @@ function HistoryScreen() {
       const tz = getPlatformTimezone();
       // the detailed sheet always holds the same range as the attendance sheet (read now, so the file never depends on which view is open)
       const items = activityItems ?? (await loadActivity(data.from, data.to));
-      const { sheets, info } = buildHistorySheets({ from: data.from, to: data.to, timezone: tz, person: me ? `${me.firstName} ${me.lastName}`.trim() : null, activity: items });
+      const { sheets, info } = buildHistorySheets({ from: data.from, to: data.to, timezone: tz, person: me ? `${me.firstName} ${me.lastName}`.trim() : null, activity: items, dayNotes: halfDayNotes(data.rows) });
       const { downloadReportXlsx } = await import("../reports/_team/reportXlsx");
       await downloadReportXlsx(`my-history-${data.from}-to-${data.to}.xlsx`, sheets, info);
     } catch (e) {

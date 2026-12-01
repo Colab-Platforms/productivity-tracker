@@ -1,3 +1,4 @@
+import { pauseRunningTasks } from "../tasks/tasks.meetingPause.js";
 import { prisma } from "../../lib/prisma.js";
 import { NOT_ADMIN, withoutAdmins } from "../../lib/tracked.js";
 import { weightOf, weightedPerformance } from "../tasks/tasks.weighted.js";
@@ -525,6 +526,7 @@ export async function respondToMeeting(
         startedAt: now, // the clock starts HERE, not when invited
       },
     });
+    await pauseRunningTasks(userId, now, "MEETING"); // task clocks stop while in a live meeting and stay stopped until resumed
   } else {
     await prisma.trackerMeeting.update({
       where: { id: meetingId },

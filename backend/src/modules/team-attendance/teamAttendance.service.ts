@@ -547,7 +547,7 @@ export async function getAttendanceReport(
           worked += since;
           productive += since;
         }
-        if (status === "ABSENT" || status === "HALF_DAY") {
+        if ((status === "ABSENT" || status === "HALF_DAY") && !d.lateHalfDay) {
           status = "PRESENT";
           label = "Present";
           note = null;
@@ -562,7 +562,7 @@ export async function getAttendanceReport(
       // decides payroll, so a day it calls half or absent is shown as Present here with `shortHours` set and the hours kept in the note: nothing is hidden or deducted.
       // A half-day LEAVE is different (no worked day to count) and stays as the engine says.
       let shortHours = false;
-      if (d.loginAt && d.leaveHalfDay === null && (status === "HALF_DAY" || status === "ABSENT")) {
+      if (d.loginAt && d.leaveHalfDay === null && !d.lateHalfDay && (status === "HALF_DAY" || status === "ABSENT")) {
         shortHours = true;
         note = `Short hours: ${Math.round(worked * 100) / 100}h worked (under the ${status === "ABSENT" ? "4h half-day" : "8h full-day"} mark). Counted present because the day has a clock-in and clock-out.`;
         status = "PRESENT";
@@ -627,6 +627,8 @@ export async function getAttendanceReport(
         arrival, // ON_TIME | LATE | HALF_DAY | ABSENT | LEAVE | HOLIDAY | WEEK_OFF | NOT_TRACKED | NOT_CLOCKED_IN
         arrivalMinutes: arrivalAt ? minutesAfterLimit(arrivalAt, who.tz) : null, // minutes after the Present limit
         arrivalLimit: ARRIVAL_RULES.presentUntil,
+        arrivalLateUntil: ARRIVAL_RULES.lateUntil, // the half-day limit (a first clock-in after it is a Half Day)
+        lateHalfDay: d.lateHalfDay === true, // the engine made this day a Half Day because of the late clock-in
         lateReason: sid ? lateReasonOf.get(sid) ?? null : null,
         correctedBy: sid ? correctedByOf.get(sid) ?? null : null,
         breakBudgetSeconds: who.breakBudgetSeconds,

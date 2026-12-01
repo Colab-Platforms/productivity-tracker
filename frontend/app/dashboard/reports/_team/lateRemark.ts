@@ -1,4 +1,4 @@
-// "Late Remark": how a day's first check-in sits against the arrival rule (on time up to 09:45, Late up to 10:00, Half Day after), with the late
+// "Late Remark": how a day's first check-in sits against the arrival rule (on time up to 09:45, Late up to 10:15, Half Day after), with the late
 // duration and the reason the person gave. The classification and the numbers come from the server (the same rule as the Attendance Calendar);
 // this only words them. Nothing is invented: when no reason was typed it says "No remark provided".
 import { clockTime } from "./format";
@@ -24,6 +24,8 @@ export type ArrivalFields = {
   arrivalLimit?: string | null;
   /** a Late turned into a Half Day by the 3rd-late-working-day-in-a-row rule */
   arrivalStreak?: boolean;
+  /** the half-day limit (a first clock-in after it is a Half Day), e.g. "10:15" */
+  arrivalLateUntil?: string | null;
   lateReason?: string | null;
   correctedBy?: string | null;
 };
@@ -49,11 +51,17 @@ export function minutesText(m: number): string {
   return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : `${m} min`;
 }
 
+const clock12 = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+};
+
 /** The "details" part only (no label): check-in, late duration and the reason, for Late and Half Day days. */
 export function lateDetail(r: ArrivalFields, tz: string): string {
   if (r.arrival !== "LATE" && r.arrival !== "HALF_DAY") return "";
   const parts = [`checked in ${clockTime(r.loginAt, tz)}`];
   if (r.arrivalMinutes && r.arrivalMinutes > 0) parts.push(`${minutesText(r.arrivalMinutes)} after ${r.arrivalLimit ?? "09:45"}`);
+  if (r.arrival === "HALF_DAY" && !r.arrivalStreak) parts.push(`Half Day – Late clock-in after ${clock12(r.arrivalLateUntil ?? "10:15")}`);
   if (r.arrivalStreak) parts.push("3rd late working day in a row: counted as a half day");
   parts.push(r.lateReason ? `Reason: ${r.lateReason}` : NO_REMARK);
   return parts.join(" · ");

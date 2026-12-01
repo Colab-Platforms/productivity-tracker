@@ -8,7 +8,7 @@ import { loadEarlyLogoutPolicy } from "../attendance/earlyLogout.js";
 import { visibleUserIds } from "../tracker/tracker.service.js";
 import { remarksBySession } from "../tracker/lateRemarks.js";
 import { DISCUSSION_PREFIX } from "../tracker/activityClass.js";
-import { ARRIVAL_RULES, calendarStatus, lateStreakHalfDays, minutesAfterLimit, STREAK_LOOKBACK_DAYS } from "./arrival.logic.js";
+import { ARRIVAL_RULES, lateHalfDayRemark, calendarStatus, lateStreakHalfDays, minutesAfterLimit, STREAK_LOOKBACK_DAYS } from "./arrival.logic.js";
 import { resolvePeople } from "../hr-filters/hrFilters.service.js";
 import { isFiltering, NO_FILTERS, type HrFilters } from "../hr-filters/hrFilters.logic.js";
 import { activeTasks } from "../tasks/tasks.deleted.js";
@@ -212,6 +212,7 @@ export async function getAttendanceCalendar(viewerId: string, q: { from?: string
       if (d.note && (status === "LEAVE" || status === "HOLIDAY" || status === "WEEK_OFF") && /^Worked /.test(d.note)) remarkParts.push(d.note);
       if (status === "HOLIDAY" && d.holidayName) remarkParts.push(d.holidayName);
       if (lateBy > 0) remarkParts.push(`Arrived ${lateBy} min after ${ARRIVAL_RULES.presentUntil}`);
+      if (status === "HALF_DAY" && !lateStreak && loginAt) remarkParts.push(lateHalfDayRemark(loginAt, who.timezone));
       if (lateStreak) remarkParts.push(`3rd late working day in a row: counted as a half day`);
       if (lateText) remarkParts.push(`Reason: ${lateText}`);
       if (fixedBy) remarkParts.push(`Corrected by ${fixedBy}`);

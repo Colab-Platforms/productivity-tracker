@@ -5,8 +5,25 @@
 // ---------------------------------------------------------------------------
 
 /** One place for the two limits. A per-team override would need a schema change, so these are defaults in code for now. */
-// 2026-11-28 (owner): shift 9:30, a 15 minute buffer (on time until 9:45), late until 10:00, a half day after 10:00 (the half-day limit was 10:15).
-export const ARRIVAL_RULES = { presentUntil: "09:45", lateUntil: "10:00" } as const;
+// Shift 9:30, a 15 minute buffer (on time until 9:45), late until 10:15, a HALF DAY after 10:15. (2026-11-28 the half-day limit was 10:00; 2026-12-01 the owner put it back
+// to 10:15 and made it count in the attendance engine, payroll included, from LATE_HALF_DAY_FROM on.)
+export const ARRIVAL_RULES = { presentUntil: "09:45", lateUntil: "10:15" } as const;
+
+/** The late clock-in half-day rule counts in the attendance engine (payroll, Attendance report, Work efficiency) from this day on. Earlier days are never re-judged by it, so past
+ *  months and salary slips read as they did. (A calendar day in the company time zone, YYYY-MM-DD.) */
+export const LATE_HALF_DAY_FROM = "2026-12-01";
+
+const clock12 = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+};
+/** "Half Day – Late clock-in after 10:15 AM" */
+export const lateHalfDayLabel = (rules: { lateUntil: string } = ARRIVAL_RULES) => `Half Day – Late clock-in after ${clock12(rules.lateUntil)}`;
+/** The same, with the actual clock-in: "Half Day – Late clock-in after 10:15 AM (clocked in at 10:42 AM)" */
+export function lateHalfDayRemark(at: Date, timezone: string, rules: { lateUntil: string } = ARRIVAL_RULES): string {
+  const m = localMinuteOfDay(at, timezone);
+  return `${lateHalfDayLabel(rules)} (clocked in at ${clock12(`${Math.floor(m / 60)}:${m % 60}`)})`;
+}
 
 export type ArrivalRules = { presentUntil: string; lateUntil: string };
 export type ArrivalStatus = "PRESENT" | "LATE" | "HALF_DAY";
@@ -21,6 +38,11 @@ export function localMinuteOfDay(at: Date, timezone: string): number {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at);
   const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
   return (get("hour") % 24) * 60 + get("minute");
+}
+
+/** A first clock-in after the half-day limit (to the minute: 10:15 is still Late, 10:16 is a Half Day). */
+export function isLateClockInHalfDay(at: Date, timezone: string, rules: ArrivalRules = ARRIVAL_RULES): boolean {
+  return localMinuteOfDay(at, timezone) > toMinutes(rules.lateUntil);
 }
 
 /** at or before presentUntil = Present; after it and at or before lateUntil = Late; after lateUntil = Half Day. */

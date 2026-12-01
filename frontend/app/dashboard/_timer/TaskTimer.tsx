@@ -5,11 +5,12 @@
 // while the clock is really running, from the server's own clock reading. There is no Start button.
 import { useEffect, useRef, useState } from "react";
 import { useMe } from "../layout";
+import { apiPost } from "@/lib/api";
 
 export type TaskTimerData = {
   tracked: boolean;
   running: boolean;
-  pausedReason: "BREAK" | "CLOCKED_OUT" | null;
+  pausedReason: "BREAK" | "CLOCKED_OUT" | "MEETING" | "HUDDLE" | null;
   firstStartedAt: string | null;
   lastSubmittedAt: string | null;
   activeSeconds: number;
@@ -64,7 +65,9 @@ export function useLiveSeconds(timer: TaskTimerData | undefined | null): number 
  * In Progress but the person is away. Older work reads "Not tracked". `onStale` is called once a minute while the clock runs, so a page can refresh the figures
  * (a break or a clock-out that happened elsewhere then shows up without a manual reload).
  */
-export function TaskTimer({ timer, status, onStale, compact = false }: { timer?: TaskTimerData | null; status?: string; onStale?: () => void; compact?: boolean }) {
+export function TaskTimer({ timer, status, onStale, compact = false, taskId, onResumed }: { timer?: TaskTimerData | null; status?: string; onStale?: () => void; compact?: boolean; taskId?: string; onResumed?: () => void }) {
+  const [resuming, setResuming] = useState(false);
+  const [resumeErr, setResumeErr] = useState("");
   const me = useMe();
   const tz = me?.platform?.timezone ?? "Asia/Kolkata";
   const live = useLiveSeconds(timer);
@@ -74,6 +77,14 @@ export function TaskTimer({ timer, status, onStale, compact = false }: { timer?:
     const id = setInterval(onStale, 60_000);
     return () => clearInterval(id);
   }, [onStale, open]);
+
+  const forMeeting = timer?.pausedReason === "HUDDLE" || timer?.pausedReason === "MEETING";
+  async function resume() {
+    if (!taskId || resuming) return;
+    setResuming(true); setResumeErr("");
+    try { await apiPost(`/tasks/${taskId}/resume`, {}); onResumed?.(); onStale?.(); window.dispatchEvent(new Event("tasks:refresh")); } catch (e) { setResumeErr(e instanceof Error ? e.message : "Could not resume."); }
+    setResuming(false);
+  }
 
   if (!timer || !timer.tracked) {
     return <p className="mt-1 text-xs text-slate-400" data-testid="task-timer">Time spent: Not tracked</p>;
@@ -86,8 +97,12 @@ export function TaskTimer({ timer, status, onStale, compact = false }: { timer?:
         <span className={`font-mono text-[13px] font-semibold tabular-nums ${timer.running ? "text-emerald-600" : "text-slate-700"}`} data-testid="task-timer-value" data-running={timer.running ? "1" : "0"}>{durationText(live)}</span>
         {timer.running && <span className="inline-flex items-center gap-1 text-emerald-600"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" aria-hidden />running</span>}
         {timer.pausedReason === "BREAK" && <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-700" data-testid="task-timer-paused">Paused – On Break{timer.pausedSince ? ` since ${clock(timer.pausedSince, tz)}` : ""}</span>}
+        {forMeeting && <span className="rounded-full bg-violet-50 px-2 py-0.5 font-medium text-violet-700" data-testid="task-timer-paused">{timer?.pausedReason === "HUDDLE" ? "Paused – Team Huddle" : "Paused – Meeting"}{timer?.pausedSince ? ` since ${clock(timer.pausedSince, tz)}` : ""}</span>}
+        {forMeeting && taskId && <button type="button" onClick={resume} disabled={resuming} data-testid="task-resume" className="rounded-lg bg-indigo-600 px-2.5 py-0.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-60">{resuming ? "Resuming..." : "Resume task"}</button>}
         {timer.pausedReason === "CLOCKED_OUT" && <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-700" data-testid="task-timer-paused">Paused due to clock-out</span>}
       </p>
+      {forMeeting && <p className="mt-0.5 text-violet-600" data-testid="task-timer-hint">The task stays paused until you resume it. Meeting time is recorded separately.</p>}
+      {resumeErr && <p role="alert" className="mt-0.5 text-rose-600">{resumeErr}</p>}
       <p className="mt-0.5 text-slate-400">
         {timer.firstStartedAt ? `Started ${dayClock(timer.firstStartedAt, tz)}` : ""}
         {timer.lastSubmittedAt && done ? ` · ${status === "COMPLETED" ? "Submitted" : "Completed"} ${clock(timer.lastSubmittedAt, tz)}` : ""}

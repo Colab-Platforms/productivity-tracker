@@ -654,7 +654,9 @@ async function deletedTasksFor(userIds: string[], _s: Date, _e: Date, fromIso: s
 /** Credited and scheduled days from the one attendance engine (never recalculated here). Present = 1, half day = 0.5; absent counts as scheduled. */
 // A day that is still RUNNING (today, clocked in, not clocked out) is not judged on the hours worked so far: it counts as present, exactly as the Attendance
 // report shows it, so the two screens agree. It is judged on the hours once the day is over.
-export function creditOfDay(day: { status: string; date: string; loginAt: string | null; logoutAt: string | null; leaveHalfDay?: unknown }, todayIso: string): { scheduled: number; credit: number } {
+export function creditOfDay(day: { status: string; date: string; loginAt: string | null; logoutAt: string | null; leaveHalfDay?: unknown; lateHalfDay?: boolean }, todayIso: string): { scheduled: number; credit: number } {
+  // A Half Day because of a late clock-in (after 10:15 AM) is a half day however many hours follow.
+  if (day.lateHalfDay && day.status === "HALF_DAY") return { scheduled: 1, credit: 0.5 };
   if (day.date === todayIso && day.loginAt && !day.logoutAt && (day.status === "ABSENT" || day.status === "HALF_DAY")) return { scheduled: 1, credit: 1 };
   // Present = a clock-in record, whatever the hours (owner's rule for the reports): a day the engine calls half or absent on hours alone still has a clock-in
   // and counts in full. A half-day LEAVE (no clock-in) keeps the engine's half credit below.

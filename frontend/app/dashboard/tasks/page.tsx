@@ -204,6 +204,12 @@ function TasksPageInner() {
       setError(err instanceof Error ? err.message : "Could not load your tasks");
     }
   }, []);
+  // a task resumed from its card (after a meeting paused it) asks the page to re-read the list
+  useEffect(() => {
+    const f = () => void load();
+    window.addEventListener("tasks:refresh", f);
+    return () => window.removeEventListener("tasks:refresh", f);
+  }, [load]);
 
   // Live updates: the server signals when one of MY tasks changes (a manager assigns, approves or grades it),
   // and the page reloads at once. While the live connection is up the 30-second poll is only a slow safety net.
@@ -821,7 +827,7 @@ function EntryMeta({ t }: { t: Task }) {
       {t.approvalNote && <span className="text-slate-500">· Manager's comment: “{t.approvalNote}”</span>}
     </div>
     {/* Time follows the status automatically: no Start button. */}
-    <TaskTimer timer={t.timer} status={t.progress === "COMPLETED" ? "COMPLETED" : t.progress} />
+    <TaskTimer timer={t.timer} status={t.progress === "COMPLETED" ? "COMPLETED" : t.progress} taskId={t.id} />
     </>
   );
 }

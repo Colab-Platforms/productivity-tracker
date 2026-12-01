@@ -1,3 +1,4 @@
+import { pauseRunningTasks } from "../tasks/tasks.meetingPause.js";
 import { prisma } from "../../lib/prisma.js";
 import { localDayOf, parseIsoDay, platformToday, zonedToUtc } from "../../lib/dates.js";
 import { visibleUserIds } from "../tracker/tracker.service.js";
@@ -238,6 +239,7 @@ export async function join(userId: string, meetingId: string) {
     throw e;
   }
   auditNote({ recordType: "Meeting", recordId: meetingId, summary: `Declared joining "${m.title}"`, after: { joinedAt: now } });
+  await pauseRunningTasks(userId, now, "HUDDLE"); // the task clock stops at the join and stays stopped until the person resumes
   emitMeetingChange([userId, m.organizerId], meetingId);
   return { ok: true, joinedAt: now, late: L.isLate(now, m.startsAt, t.lateAfterMinutes) };
 }
@@ -276,6 +278,7 @@ export async function respond(userId: string, meetingId: string, response: unkno
     try {
       await prisma.meetingParticipation.create({ data: { meetingId, platformId: v.platformId, userId, joinedAt: now, source: "SELF" } });
       joinedAt = now;
+      await pauseRunningTasks(userId, now, "HUDDLE");
       auditNote({ recordType: "Meeting", recordId: meetingId, summary: `Accepted and joined "${m.title}"`, before: before ? { response: before.response } : { response: null }, after: { response, joinedAt: now } });
     } catch (e) {
       if (!isUnique(e)) throw e;

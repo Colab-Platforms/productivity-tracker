@@ -8,6 +8,7 @@ import { prisma } from "../../lib/prisma.js";
 import { awayOf, isCountedBreak, recordedRowSeconds } from "../tracker/activityClass.js";
 import { earlyLogoutLabel, isEarlyLogoutDay, stayedUntil } from "./earlyLogout.logic.js";
 import { loadEarlyLogoutPolicy } from "./earlyLogout.js";
+import { isLateClockInHalfDay, LATE_HALF_DAY_FROM, lateHalfDayRemark } from "../team-attendance/arrival.logic.js";
 
 // Every company here operates in India. Shift times like "10:00" mean 10:00
 // IST, while timestamps are stored in UTC, so the two are compared after
@@ -69,6 +70,8 @@ export type AttendanceDay = {
   earlyLogoutDay: boolean;
   earlyLogoutTime: string | null; // "16:00" on those days
   earlyLogoutLabel: string | null; // "Early Logout – 4:00 PM"
+  // true = this day is a Half Day ONLY because the first clock-in was after the half-day limit (10:15 AM). The hours do not matter for such a day.
+  lateHalfDay: boolean;
 };
 
 export type AttendanceTotals = {
@@ -412,6 +415,7 @@ export async function getMonthAttendanceBulk(
 
       let status: DayStatus;
       let note: string | null = null;
+      let lateHalfDay = false;
       const policyDay = isEarlyLogoutDay(earlyPolicy, key);
 
       const isFuture = date.getTime() > today.getTime();
@@ -464,6 +468,11 @@ export async function getMonthAttendanceBulk(
         // 2nd/4th Saturday: staying until the early-logout time (or later) is a full day, whatever the hours.
         status = "PRESENT";
         if (workedHours < fullDayAfterHours) note = `${earlyLogoutLabel(earlyPolicy.logoutTime)}: counted as a full day (${round2(workedHours)}h worked)`;
+      } else if (firstLogin && key >= LATE_HALF_DAY_FROM && isLateClockInHalfDay(firstLogin, "Asia/Kolkata")) {
+        // A first clock-in after 10:15 AM (company time, to the minute) is a Half Day, whatever the hours worked. The clock-in time itself is kept untouched.
+        status = "HALF_DAY";
+        lateHalfDay = true;
+        note = lateHalfDayRemark(firstLogin, "Asia/Kolkata");
       } else if (workedHours >= fullDayAfterHours) {
         status = "PRESENT";
       } else if (workedHours >= halfDayAfterHours) {
@@ -533,6 +542,7 @@ export async function getMonthAttendanceBulk(
         earlyLogoutDay: earlyDay,
         earlyLogoutTime: earlyDay ? earlyPolicy.logoutTime : null,
         earlyLogoutLabel: earlyDay ? earlyLogoutLabel(earlyPolicy.logoutTime) : null,
+        lateHalfDay,
       });
     }
 

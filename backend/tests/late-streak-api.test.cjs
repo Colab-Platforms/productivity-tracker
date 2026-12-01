@@ -45,7 +45,7 @@ const ist = (day, hh, mm) => new Date(Date.parse(`${day}T00:00:00Z`) + (hh * 60 
 
   console.log("## the new limits");
   let c = await cal(D(2), D(14));
-  ok("the calendar reports the new rules", c.rules.presentUntil === "09:45" && c.rules.lateUntil === "10:00", c.rules);
+  ok("the calendar reports the new rules", c.rules.presentUntil === "09:45" && c.rules.lateUntil === "10:15", c.rules);
 
   console.log("\n## L: six late working days in a row");
   ok("1st and 2nd late stay Late", calStatus(c, L, D(2)) === "LATE" && calStatus(c, L, D(3)) === "LATE");

@@ -5,6 +5,7 @@
 // /api/tasks/review — the manager's approval and grading queue
 // ===========================================================================
 
+import { resumeTask } from "./tasks.meetingPause.js";
 import { Router } from "express";
 import { parseFilters } from "../hr-filters/hrFilters.logic.js";
 import * as tasks from "./tasks.service.js";
@@ -51,6 +52,8 @@ const MESSAGES: Record<string, { status: number; message: string }> = {
   TAGGED_MANAGER_REQUIRED: { status: 400, message: "Select the reporting manager who should review this task." },
   PROJECT_HAS_NO_MANAGER: { status: 409, message: "No manager is available to approve this task. Please ask HR or your Admin to assign one." },
   PROJECT_REQUIRED: { status: 400, message: "Select the project this task belongs to." },
+  NOT_PAUSED: { status: 409, message: "This task is not paused for a meeting." },
+  STILL_IN_MEETING: { status: 409, message: "You are still in a meeting or Team Huddle. End it first, then resume the task." },
   FEATURES_NOT_READY: { status: 503, message: "This feature is not switched on yet." },
   USE_RATING: { status: 400, message: "Tasks are rated with 1 to 5 stars now. Give a star rating." },
   BAD_RATING: { status: 400, message: "Give a rating from 1 to 5 stars." },
@@ -264,6 +267,14 @@ router.put("/late-policy", async (req, res) => {
 
 // --- editing a submitted task and correction requests ----------------------------------------------------------------
 // Pending or sent-back task: the owner edits it. Approved or rated task: the owner asks for a correction and the tagged manager decides.
+router.post("/:id/resume", async (req, res) => {
+  try {
+    res.json(await resumeTask(req.user!.userId, id(req.params.id)));
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
 router.post("/:id/edit", async (req, res) => {
   try {
     res.json(await edit.editMyTask(req.user!.userId, id(req.params.id), req.body ?? {}));

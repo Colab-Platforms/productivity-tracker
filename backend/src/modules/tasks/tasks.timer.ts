@@ -31,7 +31,7 @@ export type TaskTimer = {
   /** the clock is really running right now */
   running: boolean;
   /** an open session that is NOT accumulating, and why */
-  pausedReason: "BREAK" | "CLOCKED_OUT" | null;
+  pausedReason: "BREAK" | "CLOCKED_OUT" | "MEETING" | "HUDDLE" | null;
   firstStartedAt: string | null;
   lastSubmittedAt: string | null;
   activeSeconds: number;
@@ -55,9 +55,9 @@ async function compute(rows: Row[], now: Date): Promise<{ byTask: Map<string, Ta
   const intervals = new Map<string, Interval[]>();
   if (rows.length === 0 || !(await timerReady())) return { byTask, intervals };
   const ids = [...new Set(rows.map((r) => r.id))];
-  let sess: { taskId: string; startedAt: Date; endedAt: Date | null }[] = [];
+  let sess: { taskId: string; startedAt: Date; endedAt: Date | null; endReason: string | null }[] = [];
   try {
-    sess = await prisma.$queryRaw<{ taskId: string; startedAt: Date; endedAt: Date | null }[]>`select "taskId", "startedAt", "endedAt" from task_work_sessions where "taskId" = ANY(${ids}::uuid[]) order by "startedAt"`;
+    sess = await prisma.$queryRaw<{ taskId: string; startedAt: Date; endedAt: Date | null; endReason: string | null }[]>`select "taskId", "startedAt", "endedAt", "endReason" from task_work_sessions where "taskId" = ANY(${ids}::uuid[]) order by "startedAt"`;
   } catch { ready = false; checkedAt = Date.now(); return { byTask, intervals }; } // the table vanished (a rolled-back migration): nothing is timed
   const sessionsOf = new Map<string, { startedAt: number; endedAt: number | null }[]>();
   for (const s of sess) sessionsOf.set(s.taskId, [...(sessionsOf.get(s.taskId) ?? []), { startedAt: s.startedAt.getTime(), endedAt: s.endedAt ? s.endedAt.getTime() : null }]);
@@ -85,6 +85,16 @@ async function compute(rows: Row[], now: Date): Promise<{ byTask: Map<string, Ta
     }
   }
 
+  // A task stopped because its owner joined a meeting or Team Huddle: In Progress, no open session, and the LAST session ended for that reason. It stays paused until
+  // the person resumes it, so it is read from the last session, not from the break rows. (Blocked and To Do tasks are not "paused for a meeting".)
+  const lastOf = new Map<string, { endedAt: number | null; reason: string | null }>();
+  for (const s of sess) lastOf.set(s.taskId, { endedAt: s.endedAt ? s.endedAt.getTime() : null, reason: s.endReason });
+  const blockedIds = new Set<string>();
+  const cand = rows.filter((r) => String(r.status) === "IN_PROGRESS" && lastOf.get(r.id)?.endedAt != null && (lastOf.get(r.id)?.reason === "HUDDLE" || lastOf.get(r.id)?.reason === "MEETING")).map((r) => r.id);
+  if (cand.length > 0) {
+    try { for (const b of await prisma.$queryRaw<{ taskId: string }[]>`select "taskId" from task_entry_details where "taskId" = ANY(${cand}::uuid[]) and "blocked" is true`) blockedIds.add(b.taskId); } catch { /* no entry details table */ }
+  }
+
   for (const r of rows) {
     const f = computeTimer({
       sessions: sessionsOf.get(r.id) ?? [],
@@ -97,13 +107,15 @@ async function compute(rows: Row[], now: Date): Promise<{ byTask: Map<string, Ta
     intervals.set(r.id, f.intervals);
     const pauses = breakPauses(sessionsOf.get(r.id) ?? [], awayRows.get(r.userId) ?? [], now.getTime());
     const openPause = pauses.find((p) => p.resumedAt === null);
+    const lm = lastOf.get(r.id);
+    const meetingPaused = !f.running && f.tracked && cand.includes(r.id) && !blockedIds.has(r.id) && lm?.endedAt != null;
     byTask.set(r.id, {
-      tracked: f.tracked, running: f.running, pausedReason: f.pausedReason,
+      tracked: f.tracked, running: f.running, pausedReason: meetingPaused ? (lm!.reason as "MEETING" | "HUDDLE") : f.pausedReason,
       firstStartedAt: f.firstStartedAt === null ? null : new Date(f.firstStartedAt).toISOString(),
       lastSubmittedAt: f.lastSubmittedAt === null ? null : new Date(f.lastSubmittedAt).toISOString(),
       activeSeconds: f.activeSeconds, elapsedSeconds: f.elapsedSeconds, pausedSeconds: f.pausedSeconds, sessionCount: f.sessionCount, serverNow: now.toISOString(),
       pauses: pauses.map((p) => ({ pausedAt: new Date(p.pausedAt).toISOString(), resumedAt: p.resumedAt === null ? null : new Date(p.resumedAt).toISOString(), seconds: p.seconds, kind: p.kind })),
-      pausedSince: f.pausedReason === "BREAK" && openPause ? new Date(openPause.pausedAt).toISOString() : null,
+      pausedSince: meetingPaused ? new Date(lm!.endedAt as number).toISOString() : f.pausedReason === "BREAK" && openPause ? new Date(openPause.pausedAt).toISOString() : null,
     });
   }
   return { byTask, intervals };

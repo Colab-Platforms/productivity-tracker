@@ -42,7 +42,7 @@ export function historyRemark(d: HistoryDay): string {
   switch (d.arrival) {
     case "ON_TIME": if (d.loginAt) parts.push("On time"); break;
     case "LATE": if (d.loginAt) parts.push(late ? `Late by ${plural(late, "minute")}` : "Late"); break;
-    case "HALF_DAY": if (d.loginAt) parts.push(late ? `Half day (late by ${plural(late, "minute")})` : "Half day"); break;
+    case "HALF_DAY": if (d.loginAt) parts.push(late > 30 ? `Half Day – Late clock-in after 10:15 AM (late by ${plural(late, "minute")})` : late ? `Half day (3rd late day in a row, late by ${plural(late, "minute")})` : "Half day"); break;
     case "ABSENT": parts.push("Absent"); break;
     case "HALF_DAY_LEAVE": parts.push("Half-day leave"); break;
     case "HOLIDAY": parts.push("Holiday"); break;
@@ -117,7 +117,14 @@ export type TrackerRow = {
 export const trackerName = (r: Pick<TrackerRow, "kind" | "title">) => `${KIND_LABEL[r.kind]}: ${r.title}`;
 
 /** The tracker rows, oldest day first, each day in the order things really started. A day with nothing recorded produces nothing. */
-export function trackerRows(items: ActivityItem[], tz: string): TrackerRow[] {
+/** A day that is a Half Day only because of the late clock-in (after 10:15 AM): the note shown on the first row of that day. */
+export function halfDayNotes(days: Pick<HistoryDay, "date" | "loginAt" | "arrival" | "arrivalMinutes" | "onLeave">[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const d of days) if (d.loginAt && !d.onLeave && d.arrival === "HALF_DAY" && (d.arrivalMinutes ?? 0) > 30) out[d.date] = `Half Day – Late clock-in after 10:15 AM (late by ${d.arrivalMinutes} min)`;
+  return out;
+}
+
+export function trackerRows(items: ActivityItem[], tz: string, dayNotes: Record<string, string> = {}): TrackerRow[] {
   const sorted = [...items].sort((a, b) => a.date.localeCompare(b.date) || (a.sortAt ?? a.startedAt ?? "").localeCompare(b.sortAt ?? b.startedAt ?? ""));
   return sorted.map((a, i) => {
     const sched = a.kind === "HUDDLE" && a.scheduledStart ? `Scheduled start ${clock(a.scheduledStart, tz)}` : "";
@@ -132,7 +139,7 @@ export function trackerRows(items: ActivityItem[], tz: string): TrackerRow[] {
       seconds: flagged ? null : a.seconds,
       open: a.open,
       flagged,
-      remark: [flagged ? `CHECK NEEDED: ${a.check} No time is counted here.` : "", sched, a.remark ?? ""].filter(Boolean).join(" · "),
+      remark: [i === 0 || sorted[i - 1].date !== a.date ? dayNotes[a.date] ?? "" : "", flagged ? `CHECK NEEDED: ${a.check} No time is counted here.` : "", sched, a.remark ?? ""].filter(Boolean).join(" · "),
     };
   });
 }
@@ -155,8 +162,8 @@ export function buildTrackerSheet(rows: TrackerRow[], tz: string): SheetSpec {
 }
 
 /** The export: ONE worksheet, no extra "Report info" sheet. */
-export function buildHistorySheets(input: { from: string; to: string; activity: ActivityItem[]; timezone: string; person?: string | null; exportedAt?: Date }): { sheets: SheetSpec[]; info: InfoSpec } {
-  const sheets: SheetSpec[] = [buildTrackerSheet(trackerRows(input.activity, input.timezone), input.timezone)];
+export function buildHistorySheets(input: { from: string; to: string; activity: ActivityItem[]; dayNotes?: Record<string, string>; timezone: string; person?: string | null; exportedAt?: Date }): { sheets: SheetSpec[]; info: InfoSpec } {
+  const sheets: SheetSpec[] = [buildTrackerSheet(trackerRows(input.activity, input.timezone, input.dayNotes), input.timezone)];
   const info: InfoSpec = { report: "My History", period: `${input.from} to ${input.to}`, filters: [], exportedAt: input.exportedAt ?? new Date(), exportedBy: input.person ?? null, timezone: input.timezone, infoSheet: false };
   return { sheets, info };
 }
