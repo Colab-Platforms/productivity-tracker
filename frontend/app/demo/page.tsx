@@ -11,14 +11,35 @@ export default function DemoEntry() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [available, setAvailable] = useState<boolean | null>(null);
   const base = API_BASE.replace(/\/demo-app$/, "");
 
   useEffect(() => {
     // A demo tab that is already signed in goes straight in; otherwise find out whether this server has a demo at all.
     if (demoActive() && localStorage.getItem("demo-token")) { window.location.replace("/dashboard"); return; }
-    fetch(`${base}/demo-app/demo/info`).then((r) => setAvailable(r.ok)).catch(() => setAvailable(false));
+    fetch(`${base}/demo-app/demo/info`).then(async (r) => {
+      setAvailable(r.ok);
+      const info = r.ok ? await r.json().catch(() => null) : null;
+      if (info?.open) await enter(); // no demo password is set: go straight in
+    }).catch(() => setAvailable(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base]);
+
+  async function enter() {
+    setOpening(true);
+    try {
+      const res = await fetch(`${base}/demo-app/demo/enter`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j?.error || "Could not open the demo.");
+      sessionStorage.setItem(DEMO_FLAG, "1");
+      localStorage.setItem("demo-token", j.token);
+      window.location.assign(homeFor(j.user.role, false));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open the demo.");
+      setOpening(false);
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -35,6 +56,8 @@ export default function DemoEntry() {
       setBusy(false);
     }
   }
+
+  if (opening && !error) return <main className="flex min-h-screen items-center justify-center bg-slate-50 p-4"><p role="status" className="text-sm text-slate-500">Opening the demo...</p></main>;
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-50 p-4">

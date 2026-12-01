@@ -30,7 +30,17 @@ async function tokenFor(role: DemoRole) {
 const isDemoUser = (id: string) => DEMO_ROLES.some((r) => demoUserId(r) === id);
 
 router.get("/info", (_req, res) => {
-  res.json({ demo: true, label: "DEMO MODE", usernameHint: process.env.DEMO_USERNAME ?? "demo", roles: DEMO_ROLES.map((r) => ({ role: r, label: LABEL[r] })) });
+  res.json({ demo: true, open: !process.env.DEMO_PASSWORD, label: "DEMO MODE", usernameHint: process.env.DEMO_USERNAME ?? "demo", roles: DEMO_ROLES.map((r) => ({ role: r, label: LABEL[r] })) });
+});
+
+// Open entry: used when no DEMO_PASSWORD is set, so /demo needs no sign-in. Still fictional data in the separate demo database only; limited per address.
+const entries = new Map<string, { n: number; at: number }>();
+router.post("/enter", async (req, res) => {
+  if (process.env.DEMO_PASSWORD) return res.status(403).json({ error: "The demo needs its password." });
+  const ip = String(req.ip ?? "?"), e = entries.get(ip);
+  if (e && Date.now() - e.at < 10 * 60_000 && e.n >= 60) return res.status(429).json({ error: "Too many demo openings. Try again in a few minutes." });
+  entries.set(ip, !e || Date.now() - e.at >= 10 * 60_000 ? { n: 1, at: Date.now() } : { n: e.n + 1, at: e.at });
+  try { return res.json(await tokenFor("ADMIN")); } catch { return res.status(503).json({ error: "The demo data is not ready. Ask the owner to run the demo seed." }); }
 });
 
 router.post("/login", async (req, res) => {

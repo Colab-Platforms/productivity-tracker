@@ -2,7 +2,7 @@
 import { API_BASE, DEMO_FLAG, getToken, setToken } from "@/lib/api";
 import { homeFor } from "@/lib/roleHome";
 
-export type DemoInfo = { demo: true; label: string; usernameHint: string; roles: { role: string; label: string }[] };
+export type DemoInfo = { demo: true; open?: boolean; label: string; usernameHint: string; roles: { role: string; label: string }[] };
 
 let cached: Promise<DemoInfo | null> | null = null;
 export function getDemoInfo(): Promise<DemoInfo | null> {

@@ -12,9 +12,10 @@ export const runAs = <T>(demo: boolean, fn: () => T): T => (demo ? als.run({ dem
 
 /** The embedded demo exists only when all three settings are present AND the demo database is not the live one. */
 export function embeddedDemoConfig(env: NodeJS.ProcessEnv = process.env): { ok: true; url: string } | { ok: false; problem: string } {
-  const url = env.DEMO_DATABASE_URL, secret = env.DEMO_JWT_SECRET, pw = env.DEMO_PASSWORD;
-  if (!url && !secret && !pw) return { ok: false, problem: "not configured" };
-  if (!url || !secret || !pw) return { ok: false, problem: "DEMO_DATABASE_URL, DEMO_JWT_SECRET and DEMO_PASSWORD must all be set" };
+  const url = env.DEMO_DATABASE_URL, secret = env.DEMO_JWT_SECRET;
+  if (!url && !secret) return { ok: false, problem: "not configured" };
+  // DEMO_PASSWORD is optional: without it /demo opens straight into the demo; with it a sign-in form asks for it.
+  if (!url || !secret) return { ok: false, problem: "DEMO_DATABASE_URL and DEMO_JWT_SECRET must both be set" };
   if (env.DEMO_MODE === "true") return { ok: false, problem: "DEMO_MODE=true is the stand-alone demo server; do not combine it with the embedded demo" };
   if (url === env.DATABASE_URL || url === env.DIRECT_URL) return { ok: false, problem: "DEMO_DATABASE_URL is the same as the live database: refusing" };
   if (secret === env.JWT_SECRET) return { ok: false, problem: "DEMO_JWT_SECRET must differ from JWT_SECRET: refusing" };
