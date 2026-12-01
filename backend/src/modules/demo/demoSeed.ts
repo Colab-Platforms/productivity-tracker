@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { prisma } from "../../lib/prisma.js";
+import { inDemoContext } from "../../lib/demoContext.js";
 import { DEMO_CODE, DEMO_EMAIL_DOMAIN, demoId, type DemoRole } from "../../lib/demo.js";
 
 // ---------------------------------------------------------------------------
@@ -79,13 +80,16 @@ export async function assertSeedAllowed(dbName: string): Promise<void> {
 }
 
 async function wipe() {
-  const tables = (await prisma.$queryRaw<{ t: string }[]>`select table_name t from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' and table_name not in ('_prisma_migrations','demo_marker')`).map((r) => r.t);
+  // Only the tables of the schema this connection works in. Inside the live server's demo area that must NEVER be "public" (the live tables).
+  const schema = (await prisma.$queryRaw<{ s: string }[]>`select current_schema() s`)[0]?.s ?? "public";
+  if (inDemoContext() && schema === "public") throw new Error("REFUSED: the demo area is working in the live schema. Nothing was deleted.");
+  const tables = (await prisma.$queryRaw<{ t: string }[]>`select table_name t from information_schema.tables where table_schema = ${schema} and table_type = 'BASE TABLE' and table_name not in ('_prisma_migrations','demo_marker')`).map((r) => `${q(schema)}.${q(r.t)}`);
   // the history tables have triggers that refuse deletes; they are switched off ONLY for this wipe of the demo database and switched back on
-  for (const t of tables) await prisma.$executeRawUnsafe(`alter table ${q(t)} disable trigger user`);
+  for (const t of tables) await prisma.$executeRawUnsafe(`alter table ${t} disable trigger user`);
   try {
-    await prisma.$executeRawUnsafe(`truncate table ${tables.map(q).join(", ")} restart identity cascade`);
+    await prisma.$executeRawUnsafe(`truncate table ${tables.join(", ")} restart identity cascade`);
   } finally {
-    for (const t of tables) await prisma.$executeRawUnsafe(`alter table ${q(t)} enable trigger user`);
+    for (const t of tables) await prisma.$executeRawUnsafe(`alter table ${t} enable trigger user`);
   }
 }
 

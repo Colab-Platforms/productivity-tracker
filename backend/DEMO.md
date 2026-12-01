@@ -48,3 +48,12 @@ Query Desk queries and department requests, payslips, holidays, notifications, a
 Instead of a second deployment, the live server can carry the demo. Add three settings on the live host: `DEMO_DATABASE_URL` (a NEW database with "demo" in its name, seeded with `scripts/demo-seed.ts`), `DEMO_JWT_SECRET` (different from `JWT_SECRET`) and `DEMO_PASSWORD`.
 People open `https://<your site>/demo`. The server keeps the two worlds apart in code (separate database client and signing secret for everything under `/api/demo-app`), but they share one process, so the separate deployment above remains the stronger isolation.
 Remove any of the three settings and the demo disappears.
+
+## Option C: the demo as its own area INSIDE your existing database (no new database)
+
+The demo gets a private schema `demo` (its own copy of every table) and a separate database login `demo_app` that has no rights on your live tables, so even a bug could not read or change live data.
+1. `ADMIN_DB_URL=<your live owner connection string> node scripts/demo-schema-setup.cjs` (a dry run), then again with `--apply`. It prints the `DEMO_DATABASE_URL` once.
+2. `DIRECT_URL=<that url> DATABASE_URL=<that url> npx prisma migrate deploy`
+3. `DEMO_DATABASE_URL=<that url> npx tsx scripts/demo-seed.ts`
+4. On the host set `DEMO_DATABASE_URL` and `DEMO_JWT_SECRET` (a new long random value). Leave `DEMO_PASSWORD` out so `/demo` opens straight in. Redeploy.
+To remove it later: `drop schema demo cascade; drop owned by demo_app; drop role demo_app;`

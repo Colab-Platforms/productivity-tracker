@@ -4,7 +4,7 @@ import { signSession } from "../../lib/session.js";
 import { requireAuth } from "../../middlewares/auth.js";
 import { DEMO_CODE, DEMO_ROLES, demoCredentialsOk, demoUserId, type DemoRole } from "../../lib/demo.js";
 import { seedDemo } from "./demoSeed.js";
-import { inDemoContext } from "../../lib/demoContext.js";
+import { demoName, inDemoContext } from "../../lib/demoContext.js";
 import { notifyUsers } from "../../lib/notify.js";
 
 // Mounted ONLY when DEMO_MODE=true (server.ts), on a server whose database has the demo marker. Nothing here exists on a normal server.
@@ -108,7 +108,7 @@ router.post("/reset", requireAuth, async (req, res) => {
   lastReset = Date.now();
   try {
     const url = (inDemoContext() ? process.env.DEMO_DATABASE_URL : process.env.DATABASE_URL) ?? "";
-    const r = await seedDemo(url.split("/").pop()?.split("?")[0] ?? "");
+    const r = await seedDemo(demoName(url));
     res.json({ ok: true, ...r });
   } catch (e) {
     console.error("[demo] reset failed:", e);

@@ -18,8 +18,26 @@ export function embeddedDemoConfig(env: NodeJS.ProcessEnv = process.env): { ok: 
   if (!url || !secret) return { ok: false, problem: "DEMO_DATABASE_URL and DEMO_JWT_SECRET must both be set" };
   if (env.DEMO_MODE === "true") return { ok: false, problem: "DEMO_MODE=true is the stand-alone demo server; do not combine it with the embedded demo" };
   if (url === env.DATABASE_URL || url === env.DIRECT_URL) return { ok: false, problem: "DEMO_DATABASE_URL is the same as the live database: refusing" };
+  // The demo may live INSIDE the live database, but only as its own schema reached through its own database login (a role that has no rights on the live tables).
+  // Same database + same login, or a schema that is "public", is refused: that would let demo code reach live tables.
+  const d = parts(url), l = parts(env.DATABASE_URL ?? "");
+  if (!d) return { ok: false, problem: "DEMO_DATABASE_URL is not a valid connection address" };
+  if (l && d.host === l.host && d.db === l.db) {
+    if (!d.schema || d.schema.toLowerCase() === "public") return { ok: false, problem: "the demo is in the live database, so DEMO_DATABASE_URL must name its own schema (?schema=demo), never public: refusing" };
+    if (d.user === l.user) return { ok: false, problem: "the demo is in the live database, so it must use its OWN database login (not the live one): refusing" };
+  }
   if (secret === env.JWT_SECRET) return { ok: false, problem: "DEMO_JWT_SECRET must differ from JWT_SECRET: refusing" };
   if (secret.length < 16) return { ok: false, problem: "DEMO_JWT_SECRET is too short" };
   return { ok: true, url };
 }
+function parts(u: string): { host: string; db: string; user: string; schema: string | null } | null {
+  try {
+    const x = new URL(u);
+    return { host: x.hostname.toLowerCase(), db: x.pathname.replace(/^\//, ""), user: decodeURIComponent(x.username), schema: x.searchParams.get("schema") };
+  } catch { return null; }
+}
+/** The name the seed safety rule looks at: the schema when the demo lives inside another database, else the database name. */
+export const demoName = (u: string): string => schemaOf(u) ?? (u.split("/").pop() ?? "").split("?")[0];
+/** The schema named in a connection address (`?schema=demo`), if any. */
+export const schemaOf = (u: string): string | null => parts(u)?.schema ?? null;
 export const sessionSecret = (): string => (inDemoContext() ? (process.env.DEMO_JWT_SECRET as string) : (process.env.JWT_SECRET as string));

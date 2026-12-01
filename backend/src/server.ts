@@ -2,7 +2,7 @@ import "dotenv/config";
 import { policyFromEnv, trustedProxyCheck } from "./lib/ipPolicy.js";
 import { checkSecret } from "./lib/session.js";
 import { assertDemoDatabase, isDemo, hasDemoMarker } from "./lib/demo.js";
-import { embeddedDemoConfig, runInDemo } from "./lib/demoContext.js";
+import { demoName, embeddedDemoConfig, runInDemo } from "./lib/demoContext.js";
 import demoRoutes from "./modules/demo/demo.routes.js";
 import express, { Router } from "express";
 import cors from "cors";
@@ -219,7 +219,7 @@ if (isDemo) {
   const cfg = embeddedDemoConfig();
   if (cfg.ok) {
     console.log("[demo] embedded demo area is ON at /api/demo-app (own database, own secret, own password).");
-    const dbName = cfg.url.split("/").pop()?.split("?")[0] ?? "";
+    const dbName = demoName(cfg.url);
     const tick = () => runInDemo(async () => { if (!(await hasDemoMarker())) return; const { refreshIfStale } = await import("./modules/demo/demoSeed.js"); await refreshIfStale(dbName); }).catch((e) => console.error("[demo] refresh failed:", e instanceof Error ? e.message : e));
     void tick(); setInterval(() => void tick(), 30 * 60_000).unref();
   } else if (cfg.problem !== "not configured") console.error("[demo] embedded demo is OFF: " + cfg.problem);

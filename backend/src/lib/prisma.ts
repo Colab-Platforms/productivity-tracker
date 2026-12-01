@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { PrismaClient } from "../generated/prisma/client.js";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { embeddedDemoConfig, inDemoContext } from "./demoContext.js";
+import { embeddedDemoConfig, inDemoContext, schemaOf } from "./demoContext.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -11,7 +11,10 @@ if (!connectionString) {
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient; demoPrisma?: PrismaClient };
 
-const adapter = new PrismaPg({ connectionString });
+// (A connection address that names a schema, like the demo seed script's, passes it to Prisma and keeps it out of the address itself.)
+const mainSchema = schemaOf(connectionString) ?? undefined;
+const mainUrl = (() => { try { const u = new URL(connectionString); u.searchParams.delete("schema"); return u.toString(); } catch { return connectionString; } })();
+const adapter = new PrismaPg({ connectionString: mainUrl }, mainSchema ? { schema: mainSchema } : undefined);
 
 const livePrisma = globalForPrisma.prisma ?? new PrismaClient({ adapter });
 
@@ -25,7 +28,11 @@ export function demoPrismaClient(): PrismaClient {
   if (demoClient) return demoClient;
   const cfg = embeddedDemoConfig();
   if (!cfg.ok) throw new Error("DEMO_NOT_CONFIGURED");
-  demoClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: cfg.url }) });
+  // A demo that lives inside the live database names its schema in the address; Prisma's own queries use it, and the demo's database login has that schema as its
+  // default search path, so raw SQL lands there too. (That login has no rights on the live tables.)
+  const schema = schemaOf(cfg.url) ?? undefined;
+  const clean = (() => { try { const u = new URL(cfg.url); u.searchParams.delete("schema"); return u.toString(); } catch { return cfg.url; } })();
+  demoClient = new PrismaClient({ adapter: new PrismaPg({ connectionString: clean }, schema ? { schema } : undefined) });
   if (process.env.NODE_ENV !== "production") globalForPrisma.demoPrisma = demoClient;
   return demoClient;
 }

@@ -90,6 +90,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const forged = io(SOCK, { auth: { token: "garbage" }, transports: ["websocket"], reconnection: false }); await sleep(1200);
   ok("a junk token is refused by live updates", !forged.connected); forged.close();
 
+  console.log("\n## 7b. the database itself keeps the demo out of the live tables (only when the demo lives inside the live database)");
+  const sameDb = new URL(process.env.TEST_DATABASE_URL).pathname === new URL(process.env.DEMO_TEST_DB).pathname;
+  if (sameDb) {
+    const denied = async (sql) => { try { await dem.query(sql); return false; } catch (e) { return /permission denied/i.test(e.message); } };
+    ok("the demo login cannot read the LIVE users table (permission denied by the database)", await denied("select count(*) from public.users"));
+    ok("nor the live audit log, tasks, sessions or leave", (await Promise.all(["public.audit_logs", "public.daily_tasks", "public.work_sessions", "public.leave_requests"].map((t) => denied(`select count(*) from ${t}`)))).every(Boolean));
+    ok("nor change or delete them", (await denied(`update public.users set "firstName" = "firstName" where false`)) && (await denied("delete from public.audit_logs where false")));
+    ok("its default area is the demo schema", (await dem.query("select current_schema() s")).rows[0].s === "demo");
+  } else console.log("(skipped: the demo is in a separate database)");
+
   console.log("\n## 8. reset");
   const rs = await call(DEMO, "POST", "/demo/reset", T.EMPLOYEE);
   ok("reset works in the demo", rs.s === 200, rs);

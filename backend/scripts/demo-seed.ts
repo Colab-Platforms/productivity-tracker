@@ -6,7 +6,7 @@ const url = process.env.DEMO_DATABASE_URL;
 if (!url) { console.error("Set DEMO_DATABASE_URL to the demo database (the real DATABASE_URL is never used)."); process.exit(1); }
 process.env.DATABASE_URL = url;
 process.env.DIRECT_URL = url;
-const name = url.split("/").pop()!.split("?")[0];
+const name = url.includes("schema=") ? new URL(url).searchParams.get("schema")! : url.split("/").pop()!.split("?")[0];
 const { seedDemo } = await import("../src/modules/demo/demoSeed.js");
 const { prisma } = await import("../src/lib/prisma.js");
 try {
