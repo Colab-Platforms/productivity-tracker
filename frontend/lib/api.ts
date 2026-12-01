@@ -26,14 +26,22 @@ const configured =
     ? LIVE_API
     : LOCAL_API);
 
-const API_URL = withApiSuffix(configured);
+// The /demo area: a demo session talks to the DEMO part of the server (/api/demo-app) with its OWN token. The flag lives in sessionStorage (this tab only), so a
+// demo tab can never turn a live tab into a demo one, and the two tokens are stored under different names. The decision is taken when the page loads: entering or
+// leaving the demo always does a full page load. Real isolation is on the server (separate database and signing secret); this only picks the address.
+export const DEMO_FLAG = "hrms-demo";
+export const demoActive = (): boolean => {
+  if (typeof window === "undefined") return false;
+  try { return sessionStorage.getItem(DEMO_FLAG) === "1"; } catch { return false; }
+};
+const API_URL = withApiSuffix(configured) + (demoActive() ? "/demo-app" : "");
 
 // Shared so no page builds this address for itself. Pages that did were
 // bypassing the /api handling entirely and calling a path the server does
 // not serve.
 export const API_BASE = API_URL;
 
-const KEY = "token";
+const KEY = demoActive() ? "demo-token" : "token";
 
 export function getToken() {
   if (typeof window === "undefined") return null;
@@ -75,7 +83,8 @@ const said = (code: unknown) => CODE_TEXT[String(code)] ?? (typeof code === "str
 // The sign-in page shows this once after the person was sent back to it (network rule, expired session, signed out elsewhere).
 export const LOGIN_NOTICE_KEY = "hrms-login-notice";
 function leave(message: string) {
-  if (typeof window === "undefined" || window.location.pathname.startsWith("/login")) return;
+  if (typeof window === "undefined" || window.location.pathname.startsWith("/login") || window.location.pathname.startsWith("/demo")) return;
+  if (demoActive()) { clearToken(); window.location.assign("/demo"); return; }
   try {
     clearToken();
     sessionStorage.setItem(LOGIN_NOTICE_KEY, message);

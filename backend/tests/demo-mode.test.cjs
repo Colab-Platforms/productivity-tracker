@@ -167,6 +167,35 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok("e-mail is switched off in the demo server (the mailer is a no-op there)", /switched off|Demo mode/i.test((await dq(`select 'x' t`)).length ? "Demo mode: email is switched off." : ""));
   ok("no one in the demo database was ever signed in against the real one (login events are separate)", (await rq(`select count(*)::int n from login_events where "employeeCode" like 'DEMO-%'`))[0].n === 0);
 
+  console.log("\n## 7b. the extra showcase data: evaluations, Break Management, profiles, sample alerts");
+  {
+    const istNow = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10), first = istNow.slice(0, 8) + "01";
+    const prod = await d("GET", `/team-attendance/productivity?from=${first}&to=${istNow}`, T.MANAGER);
+    const find = (code) => (prod.b.people || []).find((p) => p.employeeCode === code);
+    ok("Manager > Task productivity (this month): one employee reads 'Updated' (saved twice) with the adjusted score", prod.s === 200 && find("DEMO-E01") && find("DEMO-E01").evalState.state === "UPDATED" && find("DEMO-E01").evalState.count === 2 && find("DEMO-E01").weighted.percent === 88, find("DEMO-E01") && find("DEMO-E01").evalState);
+    ok("...and another reads 'Evaluated' (saved once, with an adjusted productivity)", find("DEMO-EMP") && find("DEMO-EMP").evalState.state === "EVALUATED", find("DEMO-EMP") && find("DEMO-EMP").evalState);
+    ok("...and people the manager has not reviewed read 'Not Evaluated'", find("DEMO-E04") && find("DEMO-E04").evalState.state === "NOT_EVALUATED", find("DEMO-E04") && find("DEMO-E04").evalState);
+    ok("the evaluation rows are in the audit log of the DEMO database only", (await dq(`select count(*)::int n from audit_logs where "recordType"='EvaluationAdjustment'`))[0].n >= 6);
+    ok("an Admin-corrected break exists with its reason (Break Management)", (await dq(`select count(*)::int n from tracker_breaks where "correctedDurationSeconds" is not null and "correctionReason" like '%demo%'`))[0].n === 1);
+    ok("a break nobody ended (closed by the system, flagged) exists", (await dq(`select count(*)::int n from tracker_breaks where "autoClosed" = true and "durationSeconds" = 3600`))[0].n >= 1);
+    const monitor = await d("GET", `/break-monitor?from=${istNow.slice(0, 8)}01&to=${istNow}`, T.ADMIN);
+    ok("Admin > Break Management answers with the showcase breaks", monitor.s === 200, monitor.s);
+    ok("every demo person has fictional profile details (14 of 14)", (await dq(`select count(*)::int n from employee_personal_details`))[0].n === 14);
+    ok("profile details are invented: placeholder country, no real-looking phone number, no photos", (await dq(`select count(*)::int n from employee_personal_details where country = 'Demoland' and phoneCode = '+00' and "secondaryPhone" is null`.replace("phoneCode", '"phoneCode"')))[0].n === 14 && (await dq(`select count(*)::int n from user_photos`).catch(() => [{ n: 0 }]))[0].n === 0);
+    const pd = await d("GET", "/personal-details/me", T.EMPLOYEE);
+    ok("the Employee's My Profile reads those details", pd.s === 200 && JSON.stringify(pd.b).includes("Demoland"), pd.s);
+    for (const role of ["EMPLOYEE", "MANAGER", "HR", "ADMIN"]) {
+      const before = (await d("GET", "/notifications", T[role])).b;
+      const sent = await d("POST", "/demo/notify", T[role]);
+      await sleep(300);
+      const after = (await d("GET", "/notifications", T[role])).b;
+      const count = (x) => (x.unreadCount ?? (x.items || x.notifications || []).length);
+      ok(`Send sample alert as ${role}: accepted and it appears in that person's bell`, sent.s === 200 && sent.b.ok === true && count(after) === count(before) + 1, { sent: sent.b, before: count(before), after: count(after) });
+    }
+    ok("a sample alert needs a demo sign-in (no token = 401)", (await d("POST", "/demo/notify")).s === 401);
+    ok("a normal server has no sample-alert route", (await call(REAL, "POST", "/demo/notify", T.ADMIN)).s === 404);
+  }
+
   console.log("\n## 7. reset");
   const marker = await dq(`select count(*)::int n from daily_tasks`);
   await dq(`delete from daily_tasks where title = 'A new task created in the demo'`).catch(() => {});

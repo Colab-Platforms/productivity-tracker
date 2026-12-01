@@ -1,5 +1,6 @@
 ﻿import type { Request, Response, NextFunction } from "express";
 import { isBlockedStatus } from "../lib/userStatus.js";
+import { sessionSecret } from "../lib/demoContext.js";
 import jwt from "jsonwebtoken";
 import { prisma } from "../lib/prisma.js";
 import { getPinnedCompany } from "../lib/deployment.js";
@@ -50,7 +51,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   try {
     const payload = jwt.verify(
       token,
-      process.env.JWT_SECRET as string
+      sessionSecret()
     ) as Partial<AuthUser>;
 
     if (!payload?.userId || !payload?.platformId) {

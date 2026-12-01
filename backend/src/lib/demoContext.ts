@@ -1,0 +1,24 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
+// The embedded demo (the /demo area of the live server). A request that arrives on /api/demo-app/... runs inside this context; ONLY inside it does
+// `prisma` mean the DEMO database and do tokens use the DEMO secret. Live routes never enter it, so they can never reach demo data, and demo
+// routes can never reach live data: the database client and the signing secret are both chosen from this one place.
+const als = new AsyncLocalStorage<{ demo: true }>();
+
+export const inDemoContext = () => als.getStore()?.demo === true;
+export const runInDemo = <T>(fn: () => T): T => als.run({ demo: true }, fn);
+/** Run `fn` as demo or live, depending on the flag (used by the socket layer, which learns it at sign-in). */
+export const runAs = <T>(demo: boolean, fn: () => T): T => (demo ? als.run({ demo: true }, fn) : als.exit(fn));
+
+/** The embedded demo exists only when all three settings are present AND the demo database is not the live one. */
+export function embeddedDemoConfig(env: NodeJS.ProcessEnv = process.env): { ok: true; url: string } | { ok: false; problem: string } {
+  const url = env.DEMO_DATABASE_URL, secret = env.DEMO_JWT_SECRET, pw = env.DEMO_PASSWORD;
+  if (!url && !secret && !pw) return { ok: false, problem: "not configured" };
+  if (!url || !secret || !pw) return { ok: false, problem: "DEMO_DATABASE_URL, DEMO_JWT_SECRET and DEMO_PASSWORD must all be set" };
+  if (env.DEMO_MODE === "true") return { ok: false, problem: "DEMO_MODE=true is the stand-alone demo server; do not combine it with the embedded demo" };
+  if (url === env.DATABASE_URL || url === env.DIRECT_URL) return { ok: false, problem: "DEMO_DATABASE_URL is the same as the live database: refusing" };
+  if (secret === env.JWT_SECRET) return { ok: false, problem: "DEMO_JWT_SECRET must differ from JWT_SECRET: refusing" };
+  if (secret.length < 16) return { ok: false, problem: "DEMO_JWT_SECRET is too short" };
+  return { ok: true, url };
+}
+export const sessionSecret = (): string => (inDemoContext() ? (process.env.DEMO_JWT_SECRET as string) : (process.env.JWT_SECRET as string));

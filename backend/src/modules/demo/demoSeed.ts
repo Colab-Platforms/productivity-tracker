@@ -307,6 +307,53 @@ export async function seedDemo(dbName: string): Promise<{ users: number }> {
   ];
   for (const [i, [key, type, title, body, link]] of notes.entries()) await ins("notifications", { id: demoId("note:" + i), platformId: P1, userId: U(key), type, title, body, link, data: json({ demo: true, dedupeKey: "demo-seed-" + i }) });
 
+  // ---- manager evaluations (one audit row per save; a person saved twice for the same dates reads "Updated") ------------------------------------------
+  {
+    const t0 = istDay(0), y = Number(t0.slice(0, 4)), m = Number(t0.slice(5, 7));
+    const thisFirst = t0.slice(0, 8) + "01";
+    const prevLast = new Date(Date.parse(thisFirst + "T00:00:00Z") - 86400_000).toISOString().slice(0, 10);
+    const prevFirst = prevLast.slice(0, 8) + "01";
+    void y; void m;
+    const evals: [string, string, string, string, number | null, string | null, number | null, string, number][] = [
+      // [employee, from, to, ... score, status, productivity, reason, minutes ago]
+      ["e1", thisFirst, t0, "", 86, "FINAL", null, "Quality of work reviewed in the one-to-one (demo).", 300],
+      ["e1", thisFirst, t0, "", 88, "FINAL", null, "Rating revisited after the client feedback (demo).", 120],
+      ["emp", thisFirst, t0, "", 82, "FINAL", 92, "Steady month, good ownership of tasks (demo).", 200],
+      ["e3", istDay(6), t0, "", 74, "PROVISIONAL", null, "Some tasks still waiting for review (demo).", 90],
+      ["e2", prevFirst, prevLast, "", 70, "FINAL", 78, "Break overages discussed with the employee (demo).", 1500],
+      ["e1", t0, t0, "", null, "FINAL", 96, "Strong day, all planned work finished (demo).", 30],
+    ];
+    for (const [i, [key, from, to, , score, status, productivity, reason, ago]] of evals.entries()) {
+      if (i === 5 && t0 === thisFirst) continue; // on the 1st of the month "today" IS "this month": do not stack a third save on the same dates
+      await ins("audit_logs", {
+        id: demoId("eval:" + i), platformId: P1, actorId: U("mgr"), method: "POST", path: "/api/team-attendance/evaluation", status: 200, module: "Evaluation", action: "UPDATE",
+        recordType: "EvaluationAdjustment", recordId: `${U(key)}:${from}:${to}`, targetUserId: U(key),
+        summary: `Adjusted ${PEOPLE.find((x) => x.key === key)!.first}'s evaluation (${from} to ${to}) (demo)`,
+        before: json({ score: 80, status: "PROVISIONAL", productivity: 91 }), after: json({ from, to, score, status, productivity, reason }), createdAt: minsAgo(ago),
+      });
+    }
+  }
+
+  // ---- Break Management: one break an Admin corrected, one break nobody ended (closed by the system and flagged) -----------------------------------
+  {
+    const workdays: string[] = [];
+    for (let d = 1; d <= 24 && workdays.length < 4; d++) { const day = istDay(d); if (dow(day) !== 0 && dow(day) !== 6 && d !== 12) workdays.push(day); }
+    const lunchOf = (key: string, day: string) => demoId(`br:${demoId(`ws:${key}:${day}`)}:l`);
+    await prisma.$executeRawUnsafe(`update tracker_breaks set "correctedDurationSeconds" = 2700, "correctedAt" = now(), "correctedById" = $1, "correctionReason" = $2 where id = $3`,
+      U("admin"), "The employee confirmed lunch was 45 minutes, not a longer break (demo correction).", lunchOf("e2", workdays[1]));
+    await prisma.$executeRawUnsafe(`update tracker_breaks set "autoClosed" = true, "endedAt" = "startedAt" + interval '60 minutes', "durationSeconds" = 3600 where id = $1`, lunchOf("e6", workdays[2]));
+  }
+
+  // ---- employee profiles: fictional personal details (invented values only; no real photos, phone numbers or addresses) -------------------------------
+  for (const [i, person] of PEOPLE.entries()) {
+    await ins("employee_personal_details", {
+      userId: U(person.key), platformId: person.platform, gender: i % 2 === 0 ? "FEMALE" : "MALE", dateOfBirth: `${1985 + (i % 12)}-${String(1 + (i % 12)).padStart(2, "0")}-${String(5 + i).padStart(2, "0")}`,
+      maritalStatus: i % 3 === 0 ? "MARRIED" : "SINGLE", phoneCode: "+00", addressLine1: `${10 + i} Sample Street (fictional)`, city: "Demo City", state: "Demo State", country: "Demoland",
+      employeeStatusType: "FULL_TIME", reportingOffice: "Demo Head Office", grade: ["G3", "G4", "G5"][i % 3], vertical: person.team === "ops" ? "Operations" : person.team === "labs" ? "Research" : "Customer Success",
+      department: person.team === "ops" ? "Product Operations" : person.team === "labs" ? "Demo Labs Research" : "Customer Success", notes: "Fictional profile for the demo.", updatedAt: new Date(),
+    });
+  }
+
   return { users: PEOPLE.length };
 }
 

@@ -1,3 +1,4 @@
+import { inDemoContext } from "./demoContext.js";
 import type { Request } from "express";
 import { prisma } from "./prisma.js";
 import { clientIp } from "./clientIp.js";
@@ -19,7 +20,8 @@ const warned = new Set<string>();
 
 /** The policy from the environment; a wrong setting is reported once on the server console (never to the browser). */
 export function currentPolicy(): Policy {
-  const p = policyFromEnv();
+  // The public demo is meant for outside testers: the live network rule does not apply inside it (it has no live data to protect).
+  const p = inDemoContext() ? policyFromEnv({ ...process.env, LOGIN_IP_MODE: "off" }) : policyFromEnv();
   if (p.problem && !warned.has(p.problem)) {
     warned.add(p.problem);
     console.error(`[network policy] ${p.problem}`);

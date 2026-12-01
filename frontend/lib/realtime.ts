@@ -17,7 +17,7 @@ import { io, type Socket } from "socket.io-client";
 import { API_BASE, getToken } from "./api";
 
 // "https://backend.example.com/api" -> "https://backend.example.com"
-const SOCKET_URL = API_BASE.replace(/\/api\/?$/, "");
+const SOCKET_URL = API_BASE.replace(/\/api(\/demo-app)?\/?$/, "");
 
 // Every signal carries an eventId (so a duplicate delivery can be ignored) and nothing else that matters here.
 type Signal = { eventId: string };

@@ -12,7 +12,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTaskRealtime } from "@/lib/realtime";
-import { API_BASE } from "@/lib/api";
+import { API_BASE, getToken } from "@/lib/api";
 import { todayIso, getPlatformTimezone } from "@/lib/time";
 import { plural } from "@/lib/plural";
 import { useMe } from "../layout";
@@ -41,7 +41,7 @@ async function call<T>(path: string, method = "GET", body?: unknown): Promise<T>
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${
-        typeof window === "undefined" ? "" : localStorage.getItem("token") ?? ""
+        typeof window === "undefined" ? "" : getToken() ?? ""
       }`,
     },
     body: body === undefined ? undefined : JSON.stringify(body),

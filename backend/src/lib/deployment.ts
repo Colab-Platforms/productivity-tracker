@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { prisma } from "./prisma.js";
+import { inDemoContext } from "./demoContext.js";
 
 // ---------------------------------------------------------------------------
 // DEPLOYMENT PIN
@@ -19,7 +20,8 @@ export type PinnedCompany = { id: string; name: string; slug: string };
 let cache: { slug: string; company: PinnedCompany; at: number } | null = null;
 const TTL_MS = 60_000;
 
-export const pinnedSlug = () => String(process.env.HRMS_COMPANY_SLUG ?? "").trim().toLowerCase() || null;
+// The embedded demo has its own fictional companies, so the live deployment pin never applies inside it.
+export const pinnedSlug = () => (inDemoContext() ? null : String(process.env.HRMS_COMPANY_SLUG ?? "").trim().toLowerCase() || null);
 
 // null = not pinned. Throws PINNED_COMPANY_MISSING if the slug matches nothing,
 // so a typo in .env locks everyone out loudly instead of silently showing all companies.

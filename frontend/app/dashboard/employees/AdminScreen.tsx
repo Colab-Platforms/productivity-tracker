@@ -19,7 +19,7 @@ import FilterBar from "../_filters/FilterBar";
 import StatusStrip from "../_filters/StatusStrip";
 import { filterQuery, useFilterOptions, useHrFilters } from "../_filters/useHrFilters";
 import { createPortal } from "react-dom";
-import { API_BASE } from "@/lib/api";
+import { API_BASE, getToken } from "@/lib/api";
 import { todayIso } from "@/lib/time";
 import { plural } from "@/lib/plural";
 import { SearchSelect } from "../_employees/SearchSelect";
@@ -41,7 +41,7 @@ async function call<T>(path: string, method = "GET", body?: unknown): Promise<T>
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${
-        typeof window === "undefined" ? "" : localStorage.getItem("token") ?? ""
+        typeof window === "undefined" ? "" : getToken() ?? ""
       }`,
     },
     body: body === undefined ? undefined : JSON.stringify(body),

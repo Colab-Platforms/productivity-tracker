@@ -15,7 +15,7 @@ import { useEffect, useState } from "react";
 import { homeFor } from "@/lib/roleHome";
 import { getDemoInfo, type DemoInfo } from "@/lib/demo";
 import { useRouter } from "next/navigation";
-import { apiGet, apiPost, getToken, setToken, LOGIN_NOTICE_KEY } from "@/lib/api";
+import { apiGet, apiPost, getToken, setToken, LOGIN_NOTICE_KEY, DEMO_FLAG, demoActive } from "@/lib/api";
 
 const WRONG = "Email or password is incorrect";
 
@@ -30,6 +30,8 @@ export default function LoginPage() {
   const [capsOn, setCapsOn] = useState(false);
   const [help, setHelp] = useState(false);
   const [demo, setDemo] = useState<DemoInfo | null>(null);
+  // The real sign-in never runs inside a demo tab: if this tab was a demo one, drop the flag and reload so the live address is used.
+  useEffect(() => { if (demoActive()) { try { sessionStorage.removeItem(DEMO_FLAG); } catch {} window.location.reload(); } }, []);
   useEffect(() => { void getDemoInfo().then(setDemo); }, []);
 
   // Already signed in? Don't make them log in again.

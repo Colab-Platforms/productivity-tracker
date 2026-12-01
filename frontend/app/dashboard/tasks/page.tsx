@@ -13,7 +13,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMe } from "../layout";
-import { apiGet, apiPost , API_BASE } from "@/lib/api";
+import { apiGet, apiPost , API_BASE, getToken } from "@/lib/api";
 import { useTaskRealtime } from "@/lib/realtime";
 import { formatDate, isoDaysAgo } from "@/lib/time";
 import { DateFilter, RangeTasks, rangeFor, type RangeKey } from "./_range/RangeTasks";
@@ -45,7 +45,7 @@ async function call<T>(path: string, method = "GET", body?: unknown): Promise<T>
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${
-        typeof window === "undefined" ? "" : localStorage.getItem("token") ?? ""
+        typeof window === "undefined" ? "" : getToken() ?? ""
       }`,
     },
     body: body === undefined ? undefined : JSON.stringify(body),

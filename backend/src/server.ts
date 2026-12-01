@@ -1,9 +1,10 @@
 import "dotenv/config";
 import { policyFromEnv, trustedProxyCheck } from "./lib/ipPolicy.js";
 import { checkSecret } from "./lib/session.js";
-import { assertDemoDatabase, isDemo } from "./lib/demo.js";
+import { assertDemoDatabase, isDemo, hasDemoMarker } from "./lib/demo.js";
+import { embeddedDemoConfig, runInDemo } from "./lib/demoContext.js";
 import demoRoutes from "./modules/demo/demo.routes.js";
-import express from "express";
+import express, { Router } from "express";
 import cors from "cors";
 import { createServer } from "node:http";
 import { prisma } from "./lib/prisma.js";
@@ -56,6 +57,7 @@ import { textFields } from "./middlewares/textFields.js";
 import { audit } from "./middlewares/audit.js";
 
 const app = express();
+const api = Router(); // every normal /api/... route; mounted twice below (live, and inside the demo context)
 const PORT = Number(process.env.PORT ?? 5001);
 
 // The caller's real address: X-Forwarded-For is followed ONLY through trusted proxies (private-network load balancers, plus TRUSTED_PROXIES).
@@ -95,6 +97,20 @@ const allowedOrigins = [
     .filter(Boolean),
 ];
 app.use(cors({ origin: allowedOrigins, credentials: true }));
+// Embedded demo gate. It must sit BEFORE the body parser and the audit log so that everything after it, including the audit row written when a response
+// finishes, runs inside the demo context and lands in the demo database. Without valid demo settings the whole area simply does not exist (404).
+let markerOkAt = 0;
+app.use("/api/demo-app", (req, res, next) => {
+  if (!embeddedDemoConfig().ok) return res.status(404).json({ error: "Route not found" });
+  runInDemo(() => {
+    if (Date.now() - markerOkAt < 60_000) return next();
+    hasDemoMarker().then((ok) => {
+      if (!ok) return res.status(503).json({ error: "The demo database is not ready (no demo marker). Run the demo seed." });
+      markerOkAt = Date.now();
+      next();
+    }).catch(() => res.status(503).json({ error: "The demo database is not reachable." }));
+  });
+});
 // Documents arrive as base64 inside the JSON body, so the default 100kb
 // limit is far too small. 20mb covers a 10mb file plus base64's overhead.
 app.use(express.json({ limit: "20mb" }));
@@ -123,46 +139,54 @@ app.get("/api/db-health", async (_req, res) => {
 
 // DEMO MODE only (a separate server + database): the universal demo login, role switcher and reset. Not mounted anywhere else.
 if (isDemo) app.use("/api/demo", demoRoutes);
-app.use("/api/auth", authRoutes);
+api.use("/auth", authRoutes);
 
 // The gate runs before any tracker route. Someone mid-onboarding can sign
 // in and see their checklist, but cannot record a minute of work.
-app.use("/api/tracker", requireAuth, requireTrackerAccess, trackerRoutes);
-app.use("/api/tasks", requireAuth, requireTrackerAccess, taskRoutes);
-app.use("/api/reports", reportRoutes);
-app.use("/api/admin", adminRoutes);
-app.use("/api/tickets", ticketRoutes);
-app.use("/api/queries", queryRoutes);
-app.use("/api/management-talk", managementTalkRoutes);
-app.use("/api/photos", photoRoutes);
-app.use("/api/onboarding", onboardingRoutes);
-app.use("/api/payroll", payrollRoutes);
-app.use("/api/holidays", holidayRoutes);
-app.use("/api/holiday-calendar", holidayCalendarRoutes);
-app.use("/api/offers", offerRoutes);
-app.use("/api/projects", projectRoutes);
-app.use("/api/leave", leaveRoutes);
-app.use("/api/policies", policyRoutes);
-app.use("/api/warning-letters", warningLetterRoutes);
-app.use("/api/attendance-corrections", correctionRoutes);
-app.use("/api/break-corrections", breakCorrectionRoutes);
-app.use("/api/notifications", notificationRoutes);
-app.use("/api/preferences", preferenceRoutes);
-app.use("/api/audit-logs", auditRoutes);
-app.use("/api/documents", documentRoutes);
-app.use("/api/meetings", meetingRoutes);
-app.use("/api/chat", chatRoutes);
-app.use("/api/companies", companyRoutes);
-app.use("/api/team-attendance", teamAttendanceRoutes);
-app.use("/api/my-reports", myReportsRoutes);
-app.use("/api/attendance-calendar", attendanceCalendarRoutes);
-app.use("/api/admin-console", adminConsoleRoutes);
-app.use("/api/hr-filters", hrFiltersRoutes);
-app.use("/api/crm-reports", crmReportsRoutes);
-app.use("/api/supervisor", supervisorRoutes);
-app.use("/api/login-activity", loginActivityRoutes);
-app.use("/api/break-monitor", breakMonitorRoutes);
-app.use("/api/personal-details", personalDetailsRoutes);
+api.use("/tracker", requireAuth, requireTrackerAccess, trackerRoutes);
+api.use("/tasks", requireAuth, requireTrackerAccess, taskRoutes);
+api.use("/reports", reportRoutes);
+api.use("/admin", adminRoutes);
+api.use("/tickets", ticketRoutes);
+api.use("/queries", queryRoutes);
+api.use("/management-talk", managementTalkRoutes);
+api.use("/photos", photoRoutes);
+api.use("/onboarding", onboardingRoutes);
+api.use("/payroll", payrollRoutes);
+api.use("/holidays", holidayRoutes);
+api.use("/holiday-calendar", holidayCalendarRoutes);
+api.use("/offers", offerRoutes);
+api.use("/projects", projectRoutes);
+api.use("/leave", leaveRoutes);
+api.use("/policies", policyRoutes);
+api.use("/warning-letters", warningLetterRoutes);
+api.use("/attendance-corrections", correctionRoutes);
+api.use("/break-corrections", breakCorrectionRoutes);
+api.use("/notifications", notificationRoutes);
+api.use("/preferences", preferenceRoutes);
+api.use("/audit-logs", auditRoutes);
+api.use("/documents", documentRoutes);
+api.use("/meetings", meetingRoutes);
+api.use("/chat", chatRoutes);
+api.use("/companies", companyRoutes);
+api.use("/team-attendance", teamAttendanceRoutes);
+api.use("/my-reports", myReportsRoutes);
+api.use("/attendance-calendar", attendanceCalendarRoutes);
+api.use("/admin-console", adminConsoleRoutes);
+api.use("/hr-filters", hrFiltersRoutes);
+api.use("/crm-reports", crmReportsRoutes);
+api.use("/supervisor", supervisorRoutes);
+api.use("/login-activity", loginActivityRoutes);
+api.use("/break-monitor", breakMonitorRoutes);
+api.use("/personal-details", personalDetailsRoutes);
+
+// The demo area of this server (/api/demo-app/...): the SAME routes, but every request there runs inside the demo context (see lib/demoContext.ts),
+// where the database is the separate demo database and tokens use the separate demo secret. Live addresses never enter that context.
+const demoApi = Router();
+demoApi.use("/demo", demoRoutes);
+demoApi.use(api);
+app.use("/api/demo-app", demoApi);
+app.use("/api", api);
 app.use((_req, res) => {
   res.status(404).json({ error: "Route not found" });
 });
@@ -189,6 +213,16 @@ if (isDemo) {
   const { refreshIfStale } = await import("./modules/demo/demoSeed.js");
   await refreshIfStale(dbName).catch((e) => console.error("[demo] refresh failed:", e instanceof Error ? e.message : e));
   setInterval(() => void refreshIfStale(dbName).catch((e) => console.error("[demo] refresh failed:", e instanceof Error ? e.message : e)), 30 * 60_000);
+}
+
+{
+  const cfg = embeddedDemoConfig();
+  if (cfg.ok) {
+    console.log("[demo] embedded demo area is ON at /api/demo-app (own database, own secret, own password).");
+    const dbName = cfg.url.split("/").pop()?.split("?")[0] ?? "";
+    const tick = () => runInDemo(async () => { if (!(await hasDemoMarker())) return; const { refreshIfStale } = await import("./modules/demo/demoSeed.js"); await refreshIfStale(dbName); }).catch((e) => console.error("[demo] refresh failed:", e instanceof Error ? e.message : e));
+    void tick(); setInterval(() => void tick(), 30 * 60_000).unref();
+  } else if (cfg.problem !== "not configured") console.error("[demo] embedded demo is OFF: " + cfg.problem);
 }
 
 httpServer.listen(PORT, () => {

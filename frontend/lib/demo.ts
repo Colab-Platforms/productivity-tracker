@@ -1,5 +1,5 @@
 // Universal demo: a separate deployment answers GET /api/demo/info. A normal server has no such route (404), so every function here quietly answers "not a demo".
-import { API_BASE, getToken, setToken } from "@/lib/api";
+import { API_BASE, DEMO_FLAG, getToken, setToken } from "@/lib/api";
 import { homeFor } from "@/lib/roleHome";
 
 export type DemoInfo = { demo: true; label: string; usernameHint: string; roles: { role: string; label: string }[] };
@@ -31,4 +31,15 @@ export async function switchDemoRole(role: string) {
 export async function resetDemo() {
   await demoCall("/reset");
   window.location.reload();
+}
+
+/** A sample alert for the signed-in demo person (pop-up and bell), written to the demo database only. */
+export async function sendDemoAlert() {
+  return demoCall<{ ok: true; title: string }>("/notify");
+}
+
+/** Leave the demo: forget the demo sign-in and flag in this tab and go to the real sign-in page (a full page load, so the live address is used again). */
+export function exitDemo() {
+  try { sessionStorage.removeItem(DEMO_FLAG); localStorage.removeItem("demo-token"); } catch { /* nothing stored */ }
+  window.location.assign("/login");
 }

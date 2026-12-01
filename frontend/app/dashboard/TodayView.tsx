@@ -422,6 +422,25 @@ export default function TodayView() {
   // is in the company's timezone, which every range, including the default Today, is built from.
   const base = useApi<Timesheet>("/tracker/timesheet", reloadTs);
   const todayStr = base.data?.today ?? null;
+  // The company day can roll over while this page stays open (left on overnight). "Today" comes from the timesheet answer, which is only fetched when the page
+  // opens or something changes, so after midnight the date chip, the Today range and the planned / worked hours would still be the OLD day while the live clock-in
+  // card already shows the new one. When the company clock passes midnight the timesheet is read again. Once per new day: a PC clock that disagrees with the
+  // server cannot cause a refresh loop.
+  const rolledTo = useRef<string>("");
+  useEffect(() => {
+    const tzName = base.data?.timezone, shown = base.data?.today;
+    if (!tzName || !shown) return;
+    const check = () => {
+      const nowDay = new Intl.DateTimeFormat("en-CA", { timeZone: tzName, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+      if (nowDay > shown && rolledTo.current !== nowDay) {
+        rolledTo.current = nowDay;
+        setReloadTs((n) => n + 1);
+      }
+    };
+    check();
+    const id = setInterval(check, 15000);
+    return () => clearInterval(id);
+  }, [base.data?.timezone, base.data?.today]);
   const range = todayStr ? presetRange(preset, todayStr, custom) : null;
   const rangeError =
     preset === "CUSTOM" && range

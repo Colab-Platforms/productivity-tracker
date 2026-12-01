@@ -23,7 +23,7 @@ async function call<T>(path: string, method = "GET", body?: unknown): Promise<T>
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${
-        typeof window === "undefined" ? "" : localStorage.getItem("token") ?? ""
+        typeof window === "undefined" ? "" : getToken() ?? ""
       }`,
     },
     body: body === undefined ? undefined : JSON.stringify(body),

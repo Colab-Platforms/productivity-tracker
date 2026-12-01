@@ -59,15 +59,22 @@ let io: Server | null = null;
 export const roomOf = (personId: string) => `person:${personId}`;
 // A room only the person themselves is in (joined by the server, never by the client). Notification signals go
 // here and nowhere else, so a manager who can see an employee's tasks does NOT learn that the employee got a notification.
+import { runAs, embeddedDemoConfig, sessionSecret } from "./demoContext.js";
 import { currentPolicy, recordBlockedSession } from "./securityLog.js";
 import { clientFromChain, evaluate, trustedProxyCheck } from "./ipPolicy.js";
 
 export const inboxRoom = (userId: string) => `inbox:${userId}`;
 
 // Same checks as middlewares/auth.ts, for a token string.
+// A demo token is signed with the DEMO secret and is looked up in the DEMO database; a live token the other way round. The two never mix.
+function whichWorld(token: string): boolean | null {
+  try { jwt.verify(token, process.env.JWT_SECRET as string); return false; } catch { /* maybe a demo token */ }
+  if (!embeddedDemoConfig().ok) return null;
+  try { jwt.verify(token, process.env.DEMO_JWT_SECRET as string); return true; } catch { return null; }
+}
 async function defaultAuthenticate(token: string): Promise<SocketUser | null> {
   try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET as string) as { userId?: string };
+    const payload = jwt.verify(token, sessionSecret()) as { userId?: string };
     if (!payload?.userId) return null;
     const live = await prisma.user.findUnique({
       where: { id: String(payload.userId) },
@@ -94,7 +101,9 @@ async function syncRooms(socket: Socket, deps: RealtimeDeps, user: SocketUser) {
 }
 
 export function startRealtime(httpServer: HttpServer, deps: RealtimeDeps): Server {
-  const authenticate = deps.authenticate ?? defaultAuthenticate;
+  const baseAuthenticate = deps.authenticate ?? defaultAuthenticate;
+  // Runs the check in the world (live or demo) the token belongs to.
+  const authenticate = async (token: string) => { const demo = whichWorld(token); return demo === null ? null : runAs(demo, () => baseAuthenticate(token)); };
 
   io = new Server(httpServer, {
     cors: { origin: deps.origins, credentials: true },
@@ -120,13 +129,14 @@ export function startRealtime(httpServer: HttpServer, deps: RealtimeDeps): Serve
     }
     socket.data.user = user;
     socket.data.token = token;
+    socket.data.demo = whichWorld(token) === true;
     next();
   });
 
   io.on("connection", async (socket) => {
     const user = socket.data.user as SocketUser;
     try {
-      await syncRooms(socket, deps, user);
+      await runAs(socket.data.demo === true, () => syncRooms(socket, deps, user));
       await socket.join(inboxRoom(user.userId));
       socket.emit("ready", { rooms: socket.data.roomCount as number });
     } catch {
@@ -143,7 +153,7 @@ export function startRealtime(httpServer: HttpServer, deps: RealtimeDeps): Serve
         const fresh = await authenticate(socket.data.token as string);
         if (!fresh) return socket.disconnect(true);
         socket.data.user = fresh;
-        await syncRooms(socket, deps, fresh);
+        await runAs(socket.data.demo === true, () => syncRooms(socket, deps, fresh));
         socket.emit("ready", { rooms: socket.data.roomCount as number });
       } catch {
         /* keep the existing rooms; the next resync will retry */
@@ -160,7 +170,7 @@ export function startRealtime(httpServer: HttpServer, deps: RealtimeDeps): Serve
         if (now - (lastTyping.get(id) ?? 0) < 2000) return;
         lastTyping.set(id, now);
         if (lastTyping.size > 200) lastTyping.clear();
-        const others = (await deps.typingAudience((socket.data.user as SocketUser).userId, id)).filter((x) => x !== (socket.data.user as SocketUser).userId);
+        const others = (await runAs(socket.data.demo === true, () => deps.typingAudience!((socket.data.user as SocketUser).userId, id))).filter((x) => x !== (socket.data.user as SocketUser).userId);
         if (others.length) io?.to(others.map(inboxRoom)).emit("chat:typing", { conversationId: id, userId: (socket.data.user as SocketUser).userId });
       } catch {
         /* a typing hint is never worth an error */

@@ -1,3 +1,4 @@
+import { sessionSecret } from "./demoContext.js";
 import jwt from "jsonwebtoken";
 
 // One place for the rules about a sign-in token.
@@ -28,7 +29,7 @@ export type SessionClaims = { userId: string; platformId: string; role: string; 
 export function signSession(c: SessionClaims, now = Math.floor(Date.now() / 1000)): string {
   return jwt.sign(
     { userId: c.userId, platformId: c.platformId, role: c.role, ...(c.sid ? { sid: c.sid } : {}), sst: c.sst ?? now },
-    process.env.JWT_SECRET as string,
+    sessionSecret(),
     { expiresIn: process.env.JWT_EXPIRES_IN ?? "1d" } as jwt.SignOptions
   );
 }

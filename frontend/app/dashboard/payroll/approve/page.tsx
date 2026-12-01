@@ -16,14 +16,14 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { API_BASE } from "@/lib/api";
+import { API_BASE, getToken } from "@/lib/api";
 import { todayIso } from "@/lib/time";
 import { useMe } from "../../layout";
 
 const API = API_BASE;
 
 function token() {
-  return typeof window === "undefined" ? "" : localStorage.getItem("token") ?? "";
+  return typeof window === "undefined" ? "" : getToken() ?? "";
 }
 
 async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {

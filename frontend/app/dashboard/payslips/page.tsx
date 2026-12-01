@@ -13,13 +13,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { API_BASE } from "@/lib/api";
+import { API_BASE, getToken } from "@/lib/api";
 import { useRoleGate } from "../_routing/useRoleGate";
 
 const API = API_BASE;
 
 function token() {
-  return typeof window === "undefined" ? "" : localStorage.getItem("token") ?? "";
+  return typeof window === "undefined" ? "" : getToken() ?? "";
 }
 
 async function call<T>(path: string): Promise<T> {
