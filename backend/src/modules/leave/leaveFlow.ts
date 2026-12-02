@@ -45,8 +45,8 @@ export async function holdReady(): Promise<boolean> {
     try {
       if (!(await flowReady())) return (holdOk = false);
       const r = await prisma.$queryRaw<{ n: number }[]>`select
-        (select count(*) from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = 'LeaveRequestStatus' and e.enumlabel = 'ON_HOLD')::int +
-        (select count(*) from pg_constraint where conname = 'leave_approval_events_action_check' and pg_get_constraintdef(oid) like '%HELD%')::int as n`;
+        (select count(*) from pg_enum e join pg_type t on t.oid = e.enumtypid where t.typname = 'LeaveRequestStatus' and t.typnamespace = current_schema()::regnamespace and e.enumlabel = 'ON_HOLD')::int +
+        (select count(*) from pg_constraint where conname = 'leave_approval_events_action_check' and connamespace = current_schema()::regnamespace and pg_get_constraintdef(oid) like '%HELD%')::int as n`;
       holdOk = Number(r[0]?.n) === 2;
     } catch {
       holdOk = false;

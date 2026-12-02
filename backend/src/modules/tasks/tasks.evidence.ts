@@ -14,7 +14,7 @@ export async function evidenceReady(): Promise<boolean> {
   if (ready === false && Date.now() - checkedAt < 15_000) return false;
   checking = (async () => {
     try {
-      const r = await prisma.$queryRaw<{ n: number }[]>`select count(*)::int n from pg_class where relkind = 'r' and relname in ('task_review_attempts', 'task_partial_progress', 'task_time_reviews')`;
+      const r = await prisma.$queryRaw<{ n: number }[]>`select count(*)::int n from pg_class where relkind = 'r' and relnamespace = current_schema()::regnamespace and relname in ('task_review_attempts', 'task_partial_progress', 'task_time_reviews')`;
       ready = (r[0]?.n ?? 0) === 3;
     } catch { ready = false; }
     checkedAt = Date.now();

@@ -16,7 +16,7 @@ export async function timerReady(): Promise<boolean> {
   if (ready === false && Date.now() - checkedAt < 15_000) return false;
   checking = (async () => {
     try {
-      const r = await prisma.$queryRaw<{ n: number }[]>`select count(*)::int n from pg_class where relname = 'task_work_sessions' and relkind = 'r'`;
+      const r = await prisma.$queryRaw<{ n: number }[]>`select count(*)::int n from pg_class where relname = 'task_work_sessions' and relkind = 'r' and relnamespace = current_schema()::regnamespace`;
       ready = (r[0]?.n ?? 0) === 1;
     } catch { ready = false; }
     checkedAt = Date.now();

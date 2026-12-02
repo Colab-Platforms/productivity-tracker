@@ -34,7 +34,7 @@ export async function statusReady(): Promise<boolean> {
     try {
       const rows = await prisma.$queryRaw<{ n: number }[]>`
         select count(*)::int as n from pg_enum e join pg_type t on t.oid = e.enumtypid
-        where t.typname = 'UserStatus' and e.enumlabel in ('TERMINATED', 'ABSCONDED')`;
+        where t.typname = 'UserStatus' and t.typnamespace = current_schema()::regnamespace and e.enumlabel in ('TERMINATED', 'ABSCONDED')`;
       ready = (rows[0]?.n ?? 0) === 2;
     } catch {
       ready = false;
