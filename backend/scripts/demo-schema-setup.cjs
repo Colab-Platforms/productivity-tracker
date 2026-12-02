@@ -27,7 +27,8 @@ const SCHEMA = "demo", ROLE = "demo_app";
   const password = randomBytes(18).toString("base64url");
   const steps = [
     `create role ${ROLE} login password '<random>'`,
-    `create schema ${SCHEMA} authorization ${ROLE}`,
+    `create schema ${SCHEMA}`,
+    `grant usage, create on schema ${SCHEMA} to ${ROLE}`,
     `alter role ${ROLE} set search_path = ${SCHEMA}`,
     `revoke all on schema public from ${ROLE}`,
   ];
@@ -36,7 +37,8 @@ const SCHEMA = "demo", ROLE = "demo_app";
   await c.query("begin");
   try {
     await c.query(`create role ${ROLE} login password '${password}'`);
-    await c.query(`create schema ${SCHEMA} authorization ${ROLE}`);
+    await c.query(`create schema ${SCHEMA}`);
+    await c.query(`grant usage, create on schema ${SCHEMA} to ${ROLE}`);
     await c.query(`alter role ${ROLE} set search_path = ${SCHEMA}`);
     await c.query(`revoke all on schema public from ${ROLE}`).catch(() => {});
     await c.query("commit");
