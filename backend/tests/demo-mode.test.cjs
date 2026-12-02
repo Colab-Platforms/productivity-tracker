@@ -39,7 +39,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   console.log("\n## 2. instant role switching, no password");
   const roles = await d("GET", "/demo/roles", tok);
-  ok("the four views are offered with the current one", roles.b.current === "ADMIN" && roles.b.roles.map((r) => r.role).join() === "ADMIN,HR,MANAGER,EMPLOYEE", roles.b);
+  ok("the five views are offered with the current one", roles.b.current === "ADMIN" && roles.b.roles.map((r) => r.role).join() === "ADMIN,HR,MANAGER,EMPLOYEE,SUPERVISOR", roles.b);
   const T = {};
   for (const r of ["ADMIN", "HR", "MANAGER", "EMPLOYEE"]) {
     const sw = await d("POST", "/demo/switch", tok, { role: r });
@@ -58,7 +58,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok("HR cannot open the Admin overview", (await d("GET", "/admin-console/overview", T.HR)).s === 403);
   ok("Admin can open the Admin overview, with data in it", (await d("GET", "/admin-console/overview", T.ADMIN)).s === 200);
   const people = await d("GET", "/admin/users", T.ADMIN);
-  ok("Admin sees all 14 fictional people (both demo companies)", people.s === 200 && (people.b.users ?? people.b).length >= 14, (people.b.users ?? people.b).length);
+  ok("Admin sees all fictional people (both demo companies)", people.s === 200 && (people.b.users ?? people.b).length >= 15, (people.b.users ?? people.b).length);
   ok("HR sees the HR pages (payroll month list)", (await d("GET", "/payroll/month?month=" + (new Date().getUTCMonth() + 1) + "&year=" + new Date().getUTCFullYear(), T.HR)).s === 200);
   ok("Manager sees their team's productivity report", await (async () => { const t = new Date().toISOString().slice(0, 10); const r = await d("GET", `/team-attendance/productivity?from=${t}&to=${t}`, T.MANAGER); return r.s === 200 && r.b.people.length >= 4; })());
 
@@ -167,6 +167,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok("e-mail is switched off in the demo server (the mailer is a no-op there)", /switched off|Demo mode/i.test((await dq(`select 'x' t`)).length ? "Demo mode: email is switched off." : ""));
   ok("no one in the demo database was ever signed in against the real one (login events are separate)", (await rq(`select count(*)::int n from login_events where "employeeCode" like 'DEMO-%'`))[0].n === 0);
 
+  console.log("\n## 7c. the fifth view (Supervisor) and the showcase data for recruitment, policies, payslips, logins");
+  {
+    const sw = await d("POST", "/demo/switch", tok, { role: "SUPERVISOR" }); const me2 = await d("GET", "/auth/me", sw.b.token);
+    ok("Supervisor: the fictional supervisor, an Employee by role, flagged as a Productivity Supervisor", sw.s === 200 && me2.b.employeeCode === "DEMO-SUP" && me2.b.role === "EMPLOYEE" && me2.b.supervisor === true, me2.b);
+    const day = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+    const board = await d("GET", `/team-attendance/attendance?from=${day}&to=${day}`, sw.b.token);
+    ok("Supervisor can read everyone's attendance (monitoring), an ordinary Employee cannot", board.s === 200 && (board.b.rows || []).length >= 10 && (await d("GET", `/team-attendance/attendance?from=${day}&to=${day}`, T.EMPLOYEE)).s === 403, board.s);
+    ok("Supervisor cannot add or change people", (await d("POST", "/admin/users", sw.b.token, {})).s === 403);
+    ok("Supervisor, HR and the manager each have a payslip", (await dq(`select count(distinct "userId")::int n from salary_slips where "userId" in (select id from users where "employeeCode" in ('DEMO-SUP','DEMO-HR','DEMO-MGR'))`))[0].n === 3);
+    ok("three candidates, three offers, at two different stages", (await dq(`select count(*)::int n from users where status = 'CANDIDATE'`))[0].n === 3 && (await dq(`select count(distinct status)::int n from offers`))[0].n === 2 && (await dq(`select count(*)::int n from offers`))[0].n === 3);
+    ok("HR sees the joiners through the Joiners screen's own API", JSON.stringify((await d("GET", "/onboarding/candidates", T.HR)).b).includes("DEMO-C02"));
+    ok("every candidate is fictional (demo e-mail domain, DEMO- code)", (await dq(`select count(*)::int n from users where status = 'CANDIDATE' and email like '%@demo.avatar-hrms.example' and "employeeCode" like 'DEMO-C%'`))[0].n === 3);
+    ok("three published policies, and an Employee sees them", (await dq(`select count(*)::int n from policy_details where status = 'PUBLISHED'`))[0].n === 3 && JSON.stringify((await d("GET", "/policies", T.EMPLOYEE)).b).includes("Code of Conduct (demo)"));
+    ok("eight sample sign-ins exist for Login Activity, all with documentation-range (fictional) addresses", (await dq(`select count(*)::int n from login_events where ip like '192.0.2.%'`))[0].n === 8);
+    ok("the manager has his own tasks and the Admin has a Talk to Management thread", (await dq(`select count(*)::int n from task_self_details`))[0].n === 4 && (await dq(`select count(*)::int n from management_threads`))[0].n === 1);
+  }
+
   console.log("\n## 7b. the extra showcase data: evaluations, Break Management, profiles, sample alerts");
   {
     const istNow = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10), first = istNow.slice(0, 8) + "01";
@@ -180,8 +197,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ok("a break nobody ended (closed by the system, flagged) exists", (await dq(`select count(*)::int n from tracker_breaks where "autoClosed" = true and "durationSeconds" = 3600`))[0].n >= 1);
     const monitor = await d("GET", `/break-monitor?from=${istNow.slice(0, 8)}01&to=${istNow}`, T.ADMIN);
     ok("Admin > Break Management answers with the showcase breaks", monitor.s === 200, monitor.s);
-    ok("every demo person has fictional profile details (14 of 14)", (await dq(`select count(*)::int n from employee_personal_details`))[0].n === 14);
-    ok("profile details are invented: placeholder country, no real-looking phone number, no photos", (await dq(`select count(*)::int n from employee_personal_details where country = 'Demoland' and phoneCode = '+00' and "secondaryPhone" is null`.replace("phoneCode", '"phoneCode"')))[0].n === 14 && (await dq(`select count(*)::int n from user_photos`).catch(() => [{ n: 0 }]))[0].n === 0);
+    ok("every demo person has fictional profile details (15 of 15)", (await dq(`select count(*)::int n from employee_personal_details`))[0].n === 15);
+    ok("profile details are invented: placeholder country, no real-looking phone number, no photos", (await dq(`select count(*)::int n from employee_personal_details where country = 'Demoland' and phoneCode = '+00' and "secondaryPhone" is null`.replace("phoneCode", '"phoneCode"')))[0].n === 15 && (await dq(`select count(*)::int n from user_photos`).catch(() => [{ n: 0 }]))[0].n === 0);
     const pd = await d("GET", "/personal-details/me", T.EMPLOYEE);
     ok("the Employee's My Profile reads those details", pd.s === 200 && JSON.stringify(pd.b).includes("Demoland"), pd.s);
     for (const role of ["EMPLOYEE", "MANAGER", "HR", "ADMIN"]) {

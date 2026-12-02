@@ -19,7 +19,7 @@ const router = Router();
 const fails = new Map<string, { n: number; at: number }>();
 const tooMany = (ip: string) => { const f = fails.get(ip); return !!f && f.n >= 10 && Date.now() - f.at < 15 * 60_000; };
 
-const LABEL: Record<DemoRole, string> = { ADMIN: "Admin", HR: "HR", MANAGER: "Manager", EMPLOYEE: "Employee" };
+const LABEL: Record<DemoRole, string> = { ADMIN: "Admin", HR: "HR", MANAGER: "Manager", EMPLOYEE: "Employee", SUPERVISOR: "Supervisor" };
 
 async function tokenFor(role: DemoRole) {
   const id = demoUserId(role);
@@ -64,7 +64,7 @@ router.get("/roles", requireAuth, async (req, res) => {
 router.post("/switch", requireAuth, async (req, res) => {
   if (!isDemoUser(req.user!.userId)) return res.status(403).json({ error: "Not a demo account." });
   const role = String(req.body?.role ?? "").toUpperCase() as DemoRole;
-  if (!DEMO_ROLES.includes(role)) return res.status(400).json({ error: "Pick Admin, HR, Manager or Employee." });
+  if (!DEMO_ROLES.includes(role)) return res.status(400).json({ error: "Pick Admin, HR, Manager, Employee or Supervisor." });
   try { res.json(await tokenFor(role)); } catch { res.status(503).json({ error: "The demo data is not ready." }); }
 });
 
@@ -86,6 +86,10 @@ const SAMPLES: Record<DemoRole, { type: string; title: string; body: string; lin
   ],
   ADMIN: [
     { type: "DEPT_QUERY_ADMIN_REVIEW", title: "Query needs final approval", body: "A department request is waiting for your final approval (demo alert).", link: "/dashboard/queries?tab=dept" },
+  ],
+  SUPERVISOR: [
+    { type: "TASK_PROPOSAL_APPROVED", title: "Task approved", body: "Your manager approved a task you sent (demo alert).", link: "/dashboard/tasks" },
+    { type: "LEAVE_DECIDED", title: "Your leave request was approved", body: "Approved by your manager and HR (demo alert).", link: "/dashboard/leave" },
   ],
 };
 const sampleNo: Record<string, number> = {}; // per person, so every tester starts with the first sample

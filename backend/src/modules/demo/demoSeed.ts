@@ -38,7 +38,7 @@ const hoursAhead = (h: number) => new Date(Date.now() + h * 3600_000);
 const DEMO_DOMAIN = DEMO_EMAIL_DOMAIN;
 const P1 = demoId("platform:avatar-demo"), P2 = demoId("platform:demo-labs");
 
-type Person = { key: string; code: string; first: string; last: string; role: DemoRole; platform: string; boss?: string; designation: string; salary: number; team?: string };
+type Person = { key: string; code: string; first: string; last: string; role: "ADMIN" | "HR" | "MANAGER" | "EMPLOYEE"; platform: string; boss?: string; designation: string; salary: number; team?: string };
 const PEOPLE: Person[] = [
   { key: "admin", code: DEMO_CODE.ADMIN, first: "Aarav", last: "Admin (Demo)", role: "ADMIN", platform: P1, designation: "Business Head", salary: 0 },
   { key: "hr", code: DEMO_CODE.HR, first: "Hema", last: "HR (Demo)", role: "HR", platform: P1, designation: "HR Generalist", salary: 62000 },
@@ -52,6 +52,7 @@ const PEOPLE: Person[] = [
   { key: "e5", code: "DEMO-E05", first: "Vivaan", last: "Sample", role: "EMPLOYEE", platform: P1, boss: "mgr2", designation: "Operations Analyst", salary: 44000, team: "ops" },
   { key: "e6", code: "DEMO-E06", first: "Anaya", last: "Sample", role: "EMPLOYEE", platform: P1, boss: "mgr2", designation: "Operations Analyst", salary: 43000, team: "ops" },
   { key: "e7", code: "DEMO-E07", first: "Dev", last: "Sample", role: "EMPLOYEE", platform: P1, boss: "mgr2", designation: "Logistics Coordinator", salary: 39000, team: "ops" },
+  { key: "sup", code: DEMO_CODE.SUPERVISOR, first: "Sana", last: "Supervisor (Demo)", role: "EMPLOYEE", platform: P1, boss: "mgr", designation: "Productivity Analyst", salary: 45000, team: "cs" },
   { key: "lm", code: "DEMO-L01", first: "Leela", last: "Labs Manager (Demo)", role: "MANAGER", platform: P2, boss: "admin", designation: "Labs Manager", salary: 90000, team: "labs" },
   { key: "le", code: "DEMO-L02", first: "Neel", last: "Labs Sample", role: "EMPLOYEE", platform: P2, boss: "lm", designation: "Research Associate", salary: 42000, team: "labs" },
 ];
@@ -176,7 +177,7 @@ export async function seedDemo(dbName: string): Promise<{ users: number }> {
   await ins("alerts", { id: demoId("al:e2:break"), platformId: P1, userId: U("e2"), alertType: "BREAK_OVERAGE", severity: "WARNING", date: istDay(5), message: "Break Time exceeded by 38 minutes" });
 
   // ---- tasks: history with manager ratings, plus today's work and proposals waiting for approval -----------------------------------------
-  const empKeys = ["emp", "e1", "e2", "e3", "e4", "e5", "e6", "e7"];
+  const empKeys = ["emp", "e1", "e2", "e3", "e4", "e5", "e6", "e7", "sup"];
   const bossOf = (k: string) => PEOPLE.find((p) => p.key === k)!.boss!;
   let tn = 0;
   for (const key of empKeys) {
@@ -292,7 +293,7 @@ export async function seedDemo(dbName: string): Promise<{ users: number }> {
 
   // ---- payslips (last month, dummy PDF) -------------------------------------------------------------------------------------------------
   const lm = new Date(Date.now() + IST); lm.setUTCMonth(lm.getUTCMonth() - 1);
-  for (const [i, key] of ["emp", "e1", "e2"].entries()) {
+  for (const [i, key] of ["emp", "e1", "e2", "hr", "mgr", "mgr2", "sup"].entries()) {
     const sk = `${P1}/payslips/${demoId("slip:" + i)}.pdf`;
     await ins("stored_blobs", { storageKey: sk, platformId: P1, folder: "payslips", mimeType: "application/pdf", fileSize: pdf.length, data: pdf });
     const gross = PEOPLE.find((p) => p.key === key)!.salary;
@@ -346,6 +347,59 @@ export async function seedDemo(dbName: string): Promise<{ users: number }> {
     await prisma.$executeRawUnsafe(`update tracker_breaks set "correctedDurationSeconds" = 2700, "correctedAt" = now(), "correctedById" = $1, "correctionReason" = $2 where id = $3`,
       U("admin"), "The employee confirmed lunch was 45 minutes, not a longer break (demo correction).", lunchOf("e2", workdays[1]));
     await prisma.$executeRawUnsafe(`update tracker_breaks set "autoClosed" = true, "endedAt" = "startedAt" + interval '60 minutes', "durationSeconds" = 3600 where id = $1`, lunchOf("e6", workdays[2]));
+  }
+
+  // ---- Productivity Supervisor: an ordinary employee who can also read productivity across the organisation (the marker row is the only difference) ----------
+  await ins("productivity_supervisors", { id: demoId("sup:row"), userId: U("sup"), note: "Demo supervisor (fictional)" });
+
+  // ---- recruitment: joiners and offer letters (three fictional candidates at three different stages) ---------------------------------------------
+  await ins("offer_templates", { id: demoId("offer:template"), platformId: P1, name: "Standard offer (demo)", subject: "Your offer from Avatar Demo Co (fictional)", bodyHtml: "<p>Dear {{firstName}},</p><p>We are pleased to offer you the role of <b>{{roleTitle}}</b>, joining on {{joiningDate}}. This is a fictional demo letter.</p>", emailIntro: "Please review your offer letter (demo).", isDefault: true, isActive: true, version: 1, updatedAt: new Date() });
+  const CANDS: { code: string; first: string; last: string; role: string; ob: string; offer: "SENT" | "ACCEPTED"; days: number; ctc: number; docs: number }[] = [
+    { code: "DEMO-C01", first: "Aditi", last: "Applicant", role: "Support Executive", ob: "OFFER_SENT", offer: "SENT", days: 21, ctc: 480000, docs: 0 },
+    { code: "DEMO-C02", first: "Bhavin", last: "Applicant", role: "Account Executive", ob: "DOCUMENTS_SUBMITTED", offer: "ACCEPTED", days: 14, ctc: 540000, docs: 2 },
+    { code: "DEMO-C03", first: "Charu", last: "Applicant", role: "Operations Analyst", ob: "DOCUMENTS_PENDING", offer: "ACCEPTED", days: 10, ctc: 520000, docs: 0 },
+  ];
+  for (const c of CANDS) {
+    const uid = demoId("user:" + c.code);
+    await ins("users", { id: uid, platformId: P1, employeeCode: c.code, email: `${c.code.toLowerCase()}@${DEMO_DOMAIN}`, passwordHash: nopass, firstName: c.first, lastName: c.last, role: "EMPLOYEE", status: "CANDIDATE", designation: c.role, dateOfJoining: istDay(-c.days), mustChangePassword: true, trackerAccessEnabled: false, onboardingStatus: c.ob, updatedAt: new Date() });
+    await ins("offers", { id: demoId("offer:" + c.code), platformId: P1, candidateId: uid, templateId: demoId("offer:template"), roleTitle: c.role, joiningDate: istDay(-c.days), ctcAnnual: c.ctc, reportingTo: "Manav Manager (Demo)", renderedHtml: `<p>Dear ${c.first}, we are pleased to offer you the role of <b>${c.role}</b> (fictional demo letter).</p>`, status: c.offer, sentAt: minsAgo(60 * 24 * (c.offer === "SENT" ? 1 : 6)), expiresAt: hoursAhead(24 * 7), respondedAt: c.offer === "ACCEPTED" ? minsAgo(60 * 24 * 4) : null, sentById: U("hr"), updatedAt: new Date() });
+    for (let d = 0; d < c.docs; d++) {
+      const sk = `${P1}/documents/${demoId("blob:cand:" + c.code + d)}.pdf`;
+      await ins("stored_blobs", { storageKey: sk, platformId: P1, folder: "documents", mimeType: "application/pdf", fileSize: pdf.length, data: pdf });
+      await ins("employee_documents", { id: demoId("doc:cand:" + c.code + d), platformId: P1, userId: uid, requirementId: demoId("req:" + reqDocs[d][0]), category: reqDocs[d][1], status: "SUBMITTED", storageKey: sk, fileName: "demo-document.pdf", fileSize: pdf.length, mimeType: "application/pdf", uploadedAt: minsAgo(60 * 20), updatedAt: new Date() }).catch(() => {});
+    }
+  }
+
+  // ---- policies (published, with one acknowledgement so the "who has read it" views have something to show) --------------------------------------------
+  const POLICIES: [string, string, string, string][] = [["code", "CODE_OF_CONDUCT", "Code of Conduct (demo)", "How we work together: a fictional sample policy."], ["leave", "LEAVE_POLICY", "Leave Policy (demo)", "Leave types and how to ask for them: a fictional sample policy."], ["it", "IT_POLICY", "IT Usage Policy (demo)", "Using company devices and accounts: a fictional sample policy."]];
+  for (const [i, [k, cat, title, desc]] of POLICIES.entries()) {
+    const pid = demoId("policy:" + k), sk = `${P1}/induction/${demoId("blob:policy:" + k)}.pdf`;
+    await ins("stored_blobs", { storageKey: sk, platformId: P1, folder: "induction", mimeType: "application/pdf", fileSize: pdf.length, data: pdf });
+    await ins("induction_documents", { id: pid, platformId: P1, category: cat, title, description: desc, storageKey: sk, fileName: `${k}-policy-demo.pdf`, fileSize: pdf.length, mimeType: "application/pdf", isMandatory: true, sortOrder: i, version: 1, isActive: true, updatedAt: new Date() });
+    await ins("policy_details", { policyId: pid, platformId: P1, status: "PUBLISHED", category: cat === "CODE_OF_CONDUCT" ? "Conduct" : cat === "LEAVE_POLICY" ? "Leave" : "IT & security", effectiveDate: istDay(30), publishedAt: minsAgo(60 * 24 * 20), allowDownload: true, createdById: U("hr"), updatedAt: new Date() });
+    await ins("policy_versions", { id: demoId("policyv:" + k), policyId: pid, platformId: P1, number: 1, label: "Version 1", status: "PUBLISHED", storageKey: sk, fileName: `${k}-policy-demo.pdf`, fileSize: pdf.length, mimeType: "application/pdf", changeNote: "First version (demo)", requiresAck: true, createdById: U("hr"), publishedById: U("hr"), publishedAt: minsAgo(60 * 24 * 20) });
+  }
+  await ins("induction_acknowledgements", { id: demoId("ack:emp:code"), inductionDocumentId: demoId("policy:code"), userId: U("emp"), documentVersion: 1, openedAt: minsAgo(60 * 24 * 3), acknowledgedAt: minsAgo(60 * 24 * 3) });
+  await ins("induction_acknowledgements", { id: demoId("ack:e1:code"), inductionDocumentId: demoId("policy:code"), userId: U("e1"), documentVersion: 1, openedAt: minsAgo(60 * 24 * 2) });
+
+  // ---- the manager's own tasks (a manager manages these himself: no approval) --------------------------------------------------------------------
+  const selfTasks: [string, "PENDING" | "IN_PROGRESS" | "COMPLETED", number | null][] = [["Review the team's weekly targets", "IN_PROGRESS", 3], ["Prepare the quarterly staffing plan", "PENDING", 7], ["Hold one-to-one meetings with the team", "COMPLETED", null], ["Update the escalation checklist", "PENDING", -1]];
+  for (const [i, [title, status, due]] of selfTasks.entries()) {
+    const id = demoId("task:self:mgr:" + i);
+    await ins("daily_tasks", { id, platformId: P1, userId: U("mgr"), date: today, title, description: "Fictional demo task, managed by the manager himself.", weight: "MEDIUM", status, approvalStatus: "APPROVED", approvedById: U("mgr"), approvedAt: minsAgo(300), completedAt: status === "COMPLETED" ? minsAgo(120) : null, updatedAt: new Date() });
+    await ins("task_self_details", { taskId: id, platformId: P1, userId: U("mgr"), startedAt: status === "PENDING" ? null : minsAgo(200), dueDate: due === null ? null : istDay(-due), updatedAt: new Date() });
+  }
+
+  // ---- Talk to Management (the suggestion box): one private thread to the Admin -----------------------------------------------------------------
+  const th = demoId("mgmt:thread:1");
+  await ins("management_threads", { id: th, platformId: P1, senderId: U("emp"), adminId: U("admin"), subject: "Suggestion: a quiet room for focused work (demo)", status: "OPEN", updatedAt: new Date() });
+  await ins("management_messages", { id: demoId("mgmt:msg:1"), threadId: th, authorId: U("emp"), body: "It would help to have one quiet room for calls and focused work. This is a fictional demo message." });
+  await ins("management_messages", { id: demoId("mgmt:msg:2"), threadId: th, authorId: U("admin"), body: "Thank you, we will look at the floor plan this month (demo reply)." });
+
+  // ---- Login Activity: sample sign-ins (documentation-range addresses, no real location) ---------------------------------------------------------
+  const LOGINS: [string, string, string, string, string, number][] = [["admin", "SUCCESS", "Chrome", "Windows", "desktop", 25], ["hr", "SUCCESS", "Chrome", "Windows", "desktop", 70], ["mgr", "SUCCESS", "Safari", "macOS", "desktop", 130], ["emp", "SUCCESS", "Chrome", "Android", "mobile", 15], ["e1", "SUCCESS", "Firefox", "Windows", "desktop", 200], ["e2", "FAILED", "Chrome", "Windows", "desktop", 340], ["e2", "SUCCESS", "Chrome", "Windows", "desktop", 335], ["sup", "SUCCESS", "Edge", "Windows", "desktop", 90]];
+  for (const [i, [key, result, browser, os, device, ago]] of LOGINS.entries()) {
+    await ins("login_events", { id: demoId("login:" + i), createdAt: minsAgo(ago), result, reason: result === "FAILED" ? "WRONG_PASSWORD" : null, userId: U(key), platformId: P1, employeeCode: PEOPLE.find((p) => p.key === key)!.code, username: PEOPLE.find((p) => p.key === key)!.code, ip: `192.0.2.${10 + i}`, browserName: browser, osName: os, deviceType: device, userAgent: `${browser} on ${os} (demo)`, sessionId: result === "SUCCESS" ? demoId("session:" + i) : null, expiresAt: result === "SUCCESS" ? hoursAhead(24 * 7) : null, lastActiveAt: result === "SUCCESS" ? minsAgo(Math.max(1, ago - 10)) : null });
   }
 
   // ---- employee profiles: fictional personal details (invented values only; no real photos, phone numbers or addresses) -------------------------------

@@ -1,6 +1,7 @@
 "use client";
 
 import DemoBar from "./_demo/DemoBar";
+import DemoRoleMenu from "./_demo/DemoRoleMenu";
 import { Suspense, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { dashboardTitle } from "@/lib/roles";
 import { homeFor } from "@/lib/roleHome";
@@ -776,6 +777,7 @@ export default function DashboardLayout({
             </button>
             <h1 className="min-w-0 truncate text-[16px] font-semibold tracking-tight text-slate-900">{headerTitle}</h1>
             <div className="ml-auto flex shrink-0 items-center gap-0.5">
+              <DemoRoleMenu role={me.supervisor ? "SUPERVISOR" : me.role} compact />
               <ThemeIconButton />
               <button type="button" onClick={() => openChat()} aria-label={chatUnread > 0 ? `Open chat, ${chatUnread} unread` : "Open chat"} aria-controls="chat-drawer" data-testid="chat-open-mobile" className="relative flex h-9 w-9 items-center justify-center rounded-full text-slate-500 hover:bg-[var(--nav-hover)]">
                 <svg viewBox="0 0 20 20" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3.5 5.5A2 2 0 0 1 5.5 3.5h9a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-3.5 3v-3h0a2 2 0 0 1-2-2z" /></svg>
@@ -791,7 +793,7 @@ export default function DashboardLayout({
           <main className="app-container app-main animate-in">{children}</main>
         </div>
       </div>
-      <DemoBar role={me?.role} />
+      <DemoBar role={me?.supervisor ? "SUPERVISOR" : me?.role} />
       <ChatDrawer open={chatOpen} activeId={chatActive} onSelect={setChatActive} onClose={closeChat} />
       </NotificationsProvider>
       </ThemeProvider>

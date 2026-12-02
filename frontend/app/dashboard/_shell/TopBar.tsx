@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Bell from "../_notifications/Bell";
 import { ThemeIconButton } from "../_theme/ThemeToggle";
+import DemoRoleMenu from "../_demo/DemoRoleMenu";
 import Avatar from "../_photos/Avatar";
 import { roleLabel } from "@/lib/roles";
 import { homeFor } from "@/lib/roleHome";
@@ -77,6 +78,7 @@ export default function TopBar({ me, title, onSignOut, collapsed, onToggleSideba
       )}
 
       <div className="ml-auto flex shrink-0 items-center gap-1">
+        <DemoRoleMenu role={me.supervisor ? "SUPERVISOR" : me.role} />
         <ThemeIconButton className={iconBtn} />
         {onOpenChat && (
           <button type="button" onClick={onOpenChat} aria-label={chatUnread > 0 ? `Open chat, ${chatUnread} unread` : "Open chat"} title="Chat" aria-controls="chat-drawer" data-testid="chat-open" className={`${iconBtn} relative`}>

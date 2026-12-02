@@ -26,7 +26,7 @@ async function demoCall<T>(path: string, body?: unknown): Promise<T> {
 export async function switchDemoRole(role: string) {
   const r = await demoCall<{ token: string; user: { role: string } }>("/switch", { role });
   setToken(r.token);
-  window.location.assign(homeFor(r.user.role, false));
+  window.location.assign(role === "SUPERVISOR" ? homeFor("EMPLOYEE", true) : homeFor(r.user.role, false));
 }
 export async function resetDemo() {
   await demoCall("/reset");

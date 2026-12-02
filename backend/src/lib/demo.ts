@@ -15,9 +15,10 @@ import { prisma } from "./prisma.js";
 export const isDemo = process.env.DEMO_MODE === "true";
 
 /** The four fixed demo accounts, one per role. Same ids on every seed, so a signed-in tester survives "Reset demo data". */
-export type DemoRole = "ADMIN" | "HR" | "MANAGER" | "EMPLOYEE";
-export const DEMO_ROLES: DemoRole[] = ["ADMIN", "HR", "MANAGER", "EMPLOYEE"];
-export const DEMO_CODE: Record<DemoRole, string> = { ADMIN: "DEMO-ADMIN", HR: "DEMO-HR", MANAGER: "DEMO-MGR", EMPLOYEE: "DEMO-EMP" };
+// SUPERVISOR is an ordinary employee who is also marked as a Productivity Supervisor (the fifth view the real application has).
+export type DemoRole = "ADMIN" | "HR" | "MANAGER" | "EMPLOYEE" | "SUPERVISOR";
+export const DEMO_ROLES: DemoRole[] = ["ADMIN", "HR", "MANAGER", "EMPLOYEE", "SUPERVISOR"];
+export const DEMO_CODE: Record<DemoRole, string> = { ADMIN: "DEMO-ADMIN", HR: "DEMO-HR", MANAGER: "DEMO-MGR", EMPLOYEE: "DEMO-EMP", SUPERVISOR: "DEMO-SUP" };
 export const DEMO_EMAIL_DOMAIN = "demo.avatar-hrms.example";
 
 /** Deterministic UUID from a name, so every seed produces the same ids. */
