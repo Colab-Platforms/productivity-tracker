@@ -6,11 +6,18 @@
 //
 // (The DATABASE_URL is a dummy: nothing here ever connects to a database.)
 import { createServer } from "node:http";
+import jwt from "jsonwebtoken";
 import { createRequire } from "node:module";
 import { startRealtime, stopRealtime, emitTaskChange, emitNotificationChange, emitMeetingChange, type SocketUser } from "../src/lib/realtime.js";
 
 const requireFromFrontend = createRequire(new URL("../../frontend/package.json", import.meta.url));
 const { io: connect } = requireFromFrontend("socket.io-client") as { io: (url: string, opts: object) => any };
+
+// The socket sign-in first checks that a token is a really signed token (that is how the live and demo sides are kept apart) and only then asks the injected
+// "who is this" rule. So the fake users carry REAL signed tokens (signed with the server secret read from the environment), and the injected rule reads the user name out of them.
+process.env.JWT_SECRET = process.env.JWT_SECRET || "realtime-test-secret-0123456789abcdef";
+const sign = (name: string) => jwt.sign({ userId: name }, process.env.JWT_SECRET as string);
+const nameOf = (t: string): string | null => { try { return String((jwt.verify(t, process.env.JWT_SECRET as string) as { userId?: string }).userId ?? ""); } catch { return null; } };
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, extra?: unknown) => { cond ? pass++ : fail++; console.log((cond ? "PASS " : "FAIL ") + name + (cond ? "" : "  -> " + JSON.stringify(extra)?.slice(0, 200))); };
@@ -33,7 +40,7 @@ const httpServer = createServer();
 startRealtime(httpServer, {
   origins: ["http://localhost:3000"],
   recheckEveryMs: 1500,
-  authenticate: async (t) => (revoked.has(t) ? null : USERS[t] ?? null),
+  authenticate: async (t) => { const n = nameOf(t); return n === null || revoked.has(n) ? null : USERS[n] ?? null; },
   personsFor: async (u) => (u.role === "EMPLOYEE" ? [] : teams[u.userId] ?? []),
 });
 await new Promise<void>((r) => httpServer.listen(0, r));
@@ -43,7 +50,7 @@ type Client = { sock: any; events: any[]; inbox: any[]; meet: any[]; ready: numb
 function client(token: string | null, opts: object = {}): Promise<Client> {
   return new Promise((resolve) => {
     const c: Client = { sock: null, events: [], inbox: [], meet: [], ready: 0, connectError: null };
-    c.sock = connect(URL_, { auth: token === null ? {} : { token }, transports: ["websocket"], reconnectionDelay: 100, reconnectionDelayMax: 300, ...opts });
+    c.sock = connect(URL_, { auth: token === null ? {} : { token: token in USERS ? sign(token) : token }, transports: ["websocket"], reconnectionDelay: 100, reconnectionDelayMax: 300, ...opts });
     c.sock.on("tasks:changed", (e: unknown) => c.events.push(e));
     c.sock.on("notifications:changed", (e: unknown) => c.inbox.push(e));
     c.sock.on("meetings:changed", (e: unknown) => c.meet.push(e));
