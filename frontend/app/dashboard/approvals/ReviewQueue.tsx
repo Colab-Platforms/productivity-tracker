@@ -190,7 +190,12 @@ function personLabel(t: RowLike): string {
   const when = dayLabel(t.date);
   return when ? `${who}${code} · ${when}` : `${who}${code}`;
 }
-export default function ReviewQueue() {
+/**
+ * `allowEmployee`: the Daily Tasks page sets it for an EMPLOYEE who may approve tasks tagged to them (the approve-tasks capability, a Productivity Supervisor such as Saurabh).
+ * The page has already checked that right with the server; without this the screen refused anyone whose role is not Manager, HR or Admin and showed "Approvals are for managers."
+ * What the person may see and do is still decided by the server (their tagged tasks, "canAct" per row).
+ */
+export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?: boolean } = {}) {
   const me = useMe();
   // HR and Admin see every employee of the companies they act on (and can narrow by company, project and reporting manager); a manager sees their
   // own reporting team, as before. Seeing a task is not approving it: only the tagged manager gets the Approve / Send back buttons.
@@ -342,7 +347,7 @@ export default function ReviewQueue() {
     }
   }
 
-  const allowed = ["MANAGER", "HR", "ADMIN"].includes(me?.role ?? "");
+  const allowed = ["MANAGER", "HR", "ADMIN"].includes(me?.role ?? "") || (allowEmployee && me?.role === "EMPLOYEE");
 
   if (me && !allowed) {
     return (

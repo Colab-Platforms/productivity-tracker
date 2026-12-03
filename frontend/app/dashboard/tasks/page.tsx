@@ -387,7 +387,7 @@ function TasksPageInner() {
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Daily tasks</h1>
         </header>
         <ViewTabs value="submitted" onChange={setView} tabs={employeeTabs} />
-        <ReviewQueue />
+        <ReviewQueue allowEmployee />
       </div>
     );
   }
