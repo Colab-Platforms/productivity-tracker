@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { apiGet } from "@/lib/api";
+import { useRealtime } from "@/lib/realtime";
 
 // ---------------------------------------------------------------------------
 // ORGANIZATION OVERVIEW CARD (leave and task approvals by role). Counts only; the Leave and Approvals pages hold the details.
@@ -22,7 +23,7 @@ type Overview = {
   unmapped?: { count: number; people: { id: string; name: string; employeeCode: string | null; role: string }[] };
   awaitingMyLeaveApproval?: number;
   teamSize?: number;
-  pendingTaskApprovals?: number;
+  pendingTaskApprovals?: number | null;
   myPendingLeave?: { id: string; stage: string; label: string }[];
   myTasksToday?: Record<string, number>;
 };
@@ -40,13 +41,14 @@ function Tile({ label, value, href, tone = "indigo" }: { label: string; value: n
 
 export default function OrgOverview() {
   const [d, setD] = useState<Overview | null>(null);
-  useEffect(() => {
-    let live = true;
-    apiGet<Overview>("/leave/overview").then((r) => live && setD(r)).catch(() => {});
-    return () => {
-      live = false;
-    };
+  const load = useCallback(() => {
+    apiGet<Overview>("/leave/overview").then(setD).catch(() => {});
   }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  // A task approved, rejected, withdrawn or newly sent changes the number: re-read it at once instead of waiting for a page reload.
+  useRealtime(["tasks:changed", "notifications:changed"], load);
   if (!d) return null;
 
   const isStaff = d.role === "HR" || d.role === "ADMIN";
@@ -58,8 +60,11 @@ export default function OrgOverview() {
   }
   if (d.role === "MANAGER") {
     tiles.push(<Tile key="ml" label="Team leave waiting for you" value={d.awaitingMyLeaveApproval ?? 0} href="/dashboard/leave" tone="amber" />);
-    tiles.push(<Tile key="mt" label="Task approvals waiting for you" value={d.pendingTaskApprovals ?? 0} href="/dashboard/tasks?tab=submitted" tone="indigo" />);
     tiles.push(<Tile key="ts" label="People reporting to you" value={d.teamSize ?? 0} tone="emerald" />);
+  }
+  // Same number as the Needs approval tab it opens (the server counts it with the tab's own function). Shown to everyone who has an approval queue.
+  if (typeof d.pendingTaskApprovals === "number") {
+    tiles.push(<Tile key="mt" label="Task approvals waiting for you" value={d.pendingTaskApprovals} href="/dashboard/tasks?tab=submitted" tone="indigo" />);
   }
   if (d.role === "EMPLOYEE" || d.role === "MANAGER" || d.role === "HR") {
     const t = d.myTasksToday ?? {};

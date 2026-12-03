@@ -318,6 +318,19 @@ async function requestLeaveFlow(me: { id: string; role: string; platformId: stri
  *  - Manager: requests and tasks waiting for them.
  *  - Employee: their own pending leave and the approval state of today's tasks.
  */
+export async function pendingTaskApprovalsFor(userId: string): Promise<number | null> {
+  try {
+    const { listForApproval } = await import("../tasks/tasks.service.js"); // loaded here: tasks.service and this module already know each other
+    // An Employee who may approve (a supervisor with the approve permission) sees only the tasks tagged to them, as in their Daily Tasks tab.
+    const q = await listForApproval(userId, undefined, undefined, { taggedOnly: true });
+    return q.proposals.length;
+  } catch (e) {
+    if (e instanceof Error && e.message === "NOT_ALLOWED") return null; // this role has no approval queue: no number, no tile
+    console.error("[overview] could not count task approvals:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
 export async function overview(userId: string) {
   const me = await who(userId);
   const out: Record<string, unknown> = { role: me.role };
@@ -352,13 +365,12 @@ export async function overview(userId: string) {
   }
   if (me.role === "MANAGER") {
     const reports = await prisma.user.findMany({ where: { reportsToId: userId, status: { in: ["ACTIVE", "INVITED"] } }, select: { id: true } });
-    const mine = await prisma.taskEntryDetail.findMany({ where: { taggedManagerId: userId }, select: { taskId: true } }).catch(() => [] as { taskId: string }[]);
-    const pendingTasks = await prisma.dailyTask.count({
-      where: { approvalStatus: "PENDING", status: { not: "CANCELLED" }, ...(await activeTasks()), OR: [{ userId: { in: reports.map((r) => r.id) } }, { id: { in: mine.map((m) => m.taskId) } }] },
-    });
     out.teamSize = reports.length;
-    out.pendingTaskApprovals = pendingTasks;
   }
+  // Task approvals waiting for THIS person: the number of rows the Needs approval tab lists (same function, same permission rule, any task date).
+  // It used to count every pending task of the person's direct reports, including tasks tagged to somebody else, so the card said 8 while the
+  // list (which shows only what this person can decide) said 0.
+  out.pendingTaskApprovals = await pendingTaskApprovalsFor(userId);
   if (me.role !== "ADMIN") {
     const own = await prisma.leaveRequest.findMany({ where: { userId, status: { in: await openIn() } }, select: { id: true, userId: true, status: true } });
     const dec = await decorate(own);

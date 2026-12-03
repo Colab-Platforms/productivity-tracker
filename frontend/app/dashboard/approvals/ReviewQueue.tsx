@@ -20,6 +20,8 @@ import { RevertModal } from "./RevertModal";
 import { RateControl, Stars } from "../_ratings/Stars";
 import { TimeReviewBox, type TimeReviewData } from "./TimeReviewBox";
 import { TaskTimer } from "../_timer/TaskTimer";
+import { KpiDetails } from "../_kpi/KpiDetails";
+import type { KpiInfo } from "../_kpi/kpiTypes";
 import type { TaskTimerData } from "../_timer/TaskTimer";
 import { EmployeePicker } from "./EmployeePicker";
 import FilterBar from "../_filters/FilterBar";
@@ -54,6 +56,8 @@ async function call<T>(path: string, method = "GET", body?: unknown): Promise<T>
 type Task = {
   id: string;
   timer?: TaskTimerData;
+  /** KPI, brand, deliverables, links and files when the task is KPI work */
+  kpi?: KpiInfo | null;
   timeReview?: TimeReviewData | null;
   title: string;
   description: string | null;
@@ -115,8 +119,9 @@ type TabKey = "waiting" | "todo" | "inProgress" | "completed" | "closed" | "dele
 function bucketOf(t: { approvalStatus?: string | null; status?: string | null }): TabKey {
   const a = String(t.approvalStatus ?? "");
   const st = String(t.status ?? "");
+  if (st === "CANCELLED") return "closed"; // withdrawn or cancelled: nothing left to decide, even if it never got an answer
   if (a === "PENDING") return "waiting"; // not agreed yet, whatever its status says
-  if (a === "REJECTED" || st === "CANCELLED") return "closed"; // sent back, or cancelled
+  if (a === "REJECTED") return "closed"; // sent back
   if (st === "IN_PROGRESS") return "inProgress";
   if (st === "COMPLETED") return "completed"; // graded or not
   return "todo";
@@ -559,6 +564,7 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
                   </p>
                   <LateNote date={t.date} late={t.late} forManager />
                 <BlockedCallout t={t} />
+                <KpiDetails kpi={t.kpi} />
                 <div className="mt-1"><EditedChip edited={t.edited} pending={t.pendingCorrection} onHistory={t.edited || t.pendingCorrection ? () => setHistoryFor({ id: t.id, title: t.title }) : undefined} /></div>
                   {t.canAct && (
                     <button type="button" disabled={busy} onClick={() => { setDeleteError(""); setDeleteFor(t as Row); }} className="mt-1 text-xs font-medium text-rose-600 hover:underline disabled:opacity-40">
@@ -591,7 +597,7 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
                     maxLength={300}
                     aria-label="Comment (optional)"
                     placeholder="Comment (optional)"
-                    className="w-40 rounded-xl border border-indigo-100 px-3 py-1.5 text-xs"
+                    className="w-40 rounded-xl border border-indigo-100 px-3 py-1.5 text-xs 2xl:w-56"
                   />
                   <button
                     disabled={busy}
@@ -674,6 +680,7 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
                 <p className="mt-0.5 text-xs text-slate-500">{personLabel(t as RowLike)}</p>
                 <LateNote date={t.date} late={t.late} forManager />
                 <BlockedCallout t={t} />
+                <KpiDetails kpi={t.kpi} />
                 <div className="mt-1"><EditedChip edited={t.edited} pending={t.pendingCorrection} onHistory={t.edited || t.pendingCorrection ? () => setHistoryFor({ id: t.id, title: t.title }) : undefined} /></div>
                 {t.canAct && (
                   <button type="button" disabled={busy} onClick={() => { setDeleteError(""); setDeleteFor(t as Row); }} className="mt-1 text-xs font-medium text-rose-600 hover:underline disabled:opacity-40">
@@ -713,12 +720,14 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
           )}
 
           {listed.map((t) => (
-            <li key={t.id} className="flex flex-wrap items-center gap-3 px-5 py-4">
-              <div className="min-w-0 flex-1">
+            // Two zones: the details take ALL the remaining width, the priority, the actions and the rating share one right column of a sensible width (one stacked column below 1024 px).
+            <li key={t.id} className="grid items-start gap-x-8 gap-y-3 px-5 py-4 lg:grid-cols-[minmax(0,1fr)_clamp(21rem,32%,32rem)]">
+              <div className="min-w-0">
                 <p className="text-sm font-medium text-slate-900">{t.title}</p>
                 <p className="mt-0.5 text-xs text-slate-500">{personLabel(t as RowLike)}</p>
                 <LateNote date={t.date} late={t.late} forManager />
                 <BlockedCallout t={t} />
+                <KpiDetails kpi={t.kpi} />
                 <div className="mt-1"><EditedChip edited={t.edited} pending={t.pendingCorrection} onHistory={t.edited || t.pendingCorrection ? () => setHistoryFor({ id: t.id, title: t.title }) : undefined} /></div>
                 {t.canAct && (
                   <button type="button" disabled={busy} onClick={() => { setDeleteError(""); setDeleteFor(t as Row); }} className="mt-1 text-xs font-medium text-rose-600 hover:underline disabled:opacity-40">
@@ -733,6 +742,8 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
                 {t.status === "COMPLETED" && <TimeReviewBox timer={t.timer} timeReview={t.timeReview} />}
               </div>
 
+              <div className="flex min-w-0 flex-col gap-3 lg:items-end">
+              <div className="flex flex-wrap items-center gap-2 lg:justify-end">
               <span
                 className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
                   WEIGHT_CHIP[t.weight]
@@ -769,10 +780,11 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
               >
                 Revert / Reopen
               </button>
+              </div>
               {t.rating != null && ratingEdit !== t.id ? (
-                <div className="flex shrink-0 flex-col items-end gap-1">
+                <div className="flex w-full min-w-0 flex-col gap-1 lg:items-end">
                   <Stars value={t.rating} size={16} />
-                  {t.ratingComment && <p className="max-w-[16rem] break-words text-right text-xs text-slate-500 [overflow-wrap:anywhere]">“{t.ratingComment}”</p>}
+                  {t.ratingComment && <p className="max-w-full break-words text-xs text-slate-500 [overflow-wrap:anywhere] lg:text-right">“{t.ratingComment}”</p>}
                   <button type="button" disabled={busy} onClick={() => setRatingEdit(t.id)} className="text-xs font-medium text-indigo-700 hover:underline disabled:opacity-40">Change rating</button>
                 </div>
               ) : (
@@ -789,6 +801,7 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
                   }
                 />
               )}
+              </div>
             </li>
           ))}
         </ul>
@@ -811,6 +824,7 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
                   <p className="mt-0.5 text-xs text-slate-500">{personLabel(t as RowLike)}</p>
                 <LateNote date={t.date} late={t.late} forManager />
                 <BlockedCallout t={t} />
+                <KpiDetails kpi={t.kpi} />
                 <div className="mt-1"><EditedChip edited={t.edited} pending={t.pendingCorrection} onHistory={t.edited || t.pendingCorrection ? () => setHistoryFor({ id: t.id, title: t.title }) : undefined} /></div>
                 {t.canAct && (
                   <button type="button" disabled={busy} onClick={() => { setDeleteError(""); setDeleteFor(t as Row); }} className="mt-1 text-xs font-medium text-rose-600 hover:underline disabled:opacity-40">
