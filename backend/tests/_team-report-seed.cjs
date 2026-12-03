@@ -69,11 +69,14 @@ async function seed(db) {
   const brk = async (sid, type, day, from, to) => {
     await q(`insert into tracker_breaks (id,"workSessionId","breakType","startedAt","endedAt","durationSeconds","createdAt") values (gen_random_uuid(),$1,$2::"BreakType",$3,$4,$5,now())`, [sid, type, ist(day, from), ist(day, to), Math.round((Date.parse(ist(day, to)) - Date.parse(ist(day, from))) / 1000)]);
   };
+  // Ravi's late login goes on the first weekday from the fifth day on that he works, so the fixture does not depend on which weekday today is
+  const raviWorks = (i, day) => { const w = new Date(day + "T00:00:00Z").getUTCDay(); return w !== 0 && w !== 6 && i % 5 !== 2; };
+  const lateIdx = days.findIndex((day, i) => i >= 4 && raviWorks(i, day));
   for (const [i, day] of days.entries()) {
     const dow = new Date(day + "T00:00:00Z").getUTCDay();
     if (dow === 0 || dow === 6) continue; // weekends: no sessions
     if (i % 5 === 2) continue; // Ravi is missing on some working days (no attendance record)
-    const late = i === 4;
+    const late = i === lateIdx;
     const sid = await session(ravi, day, late ? "10:20" : "09:30", "18:30", 27000, 3300);
     expect.sessions.ravi++;
     await brk(sid, "TEA", day, "11:00", "11:10"); await brk(sid, "LUNCH", day, "13:00", "13:45"); await brk(sid, "WASHROOM", day, "15:00", "15:05");

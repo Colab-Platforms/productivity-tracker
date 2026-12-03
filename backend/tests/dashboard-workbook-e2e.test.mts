@@ -84,9 +84,10 @@ for (const [name, id] of Object.entries(people)) {
   const leaveSet = new Set(lv.map((x) => x.d));
   const worked = ss.filter((x) => !leaveSet.has(x.d)); // a full-day leave on a day always shows as Leave
   const slist = new Set(ss.map((x) => x.d));
-  // absent: a working day (the engine default for people with no shift is Mon-Sat; not a holiday) before today, no session, no leave, and the company was tracking that day
+  // absent: a working day (the engine default for people with no shift is Mon-Sat; not a holiday), no session, no leave, and the company was tracking that day.
+  // TODAY is included: a person not clocked in yet counts as absent in the report and the workbook (owner's rule of 28 Nov), so a day that is still running counts too.
   let absent = 0;
-  for (let d = from; d < to; d = addDays(d, 1)) {
+  for (let d = from; d <= to; d = addDays(d, 1)) {
     const dow = new Date(d + "T00:00:00Z").getUTCDay();
     if (dow === 0 || holidays.has(d) || leaveSet.has(d) || slist.has(d)) continue;
     if (companyTracked.has(d)) absent++;
