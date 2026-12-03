@@ -8,6 +8,8 @@ import { notifyUsers } from "../../lib/notify.js";
 import { deciderIdsForCompany } from "../../lib/companyAccess.js";
 import { coveredBy, detect, lookbackDays, type Candidate, type TaskLite } from "./repetition.logic.js";
 import { isMissingTable, loadSettings, repetitionReady } from "./repetition.store.js";
+import { evidenceFor } from "../kpi/kpi.service.js";
+import { evidenceCandidates, type KpiTaskLite } from "../kpi/kpi.logic.js";
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -33,7 +35,13 @@ export async function detectForUsers(userIds: string[]): Promise<number> {
   const tasks: TaskLite[] = rows
     .filter((r) => active.has(r.userId) && !selfIds.has(r.id))
     .map((r) => ({ id: r.id, userId: r.userId, teamId: r.teamId, date: iso(r.date), title: r.title, description: r.description, status: String(r.status), approvalStatus: String(r.approvalStatus) }));
-  const candidates = detect(tasks, settings);
+  // Work the person linked to one of THEIR assigned KPIs is a legitimate recurring duty: similar wording alone is not suspicious there, so those tasks
+  // are judged only on evidence (the same link or file reused, or the same work entered twice for one KPI, brand and day). Every other task is
+  // judged exactly as before; the detector is never switched off for anyone.
+  const evidence = await evidenceFor(tasks.map((t) => t.id));
+  const plain = tasks.filter((t) => !evidence.has(t.id));
+  const linked: KpiTaskLite[] = tasks.filter((t) => evidence.has(t.id)).map((t) => ({ ...t, ...evidence.get(t.id)! }));
+  const candidates: Candidate[] = [...detect(plain, settings), ...evidenceCandidates(linked)];
   if (candidates.length === 0) return 0;
 
   // Existing flags of these people, with their task ids (to recognise the same pattern).
@@ -127,13 +135,18 @@ async function notifyNew(flagId: string, person: { id: string; platformId: strin
       for (const p of people) by.set(p.platformId, [...(by.get(p.platformId) ?? []), p.id]);
       for (const [platformId, userIds] of by) await notifyUsers({ platformId, userIds, ...base, dedupeKey: `repflag:${flagId}:new`, data: { flagId } });
     };
+    const byEvidence = c.patternKey.includes("|kpi-"); // a flag on KPI work says what was repeated (a link, a file, a duplicate entry), not "similar wording"
     await send([...staff], {
       type: "REPETITIVE_TASK_FLAG", title: "Repetitive task alert", link: "/dashboard/approvals",
-      body: `${name}${person.employeeCode ? ` (${person.employeeCode})` : ""} submitted similar tasks ${c.count} times in ${c.spanDays} day${c.spanDays === 1 ? "" : "s"}: ${c.sampleTitle.slice(0, 80)}`,
+      body: byEvidence
+        ? `${name}${person.employeeCode ? ` (${person.employeeCode})` : ""}: ${c.reason}`.slice(0, 300)
+        : `${name}${person.employeeCode ? ` (${person.employeeCode})` : ""} submitted similar tasks ${c.count} times in ${c.spanDays} day${c.spanDays === 1 ? "" : "s"}: ${c.sampleTitle.slice(0, 80)}`,
     });
     await send([person.id], {
-      type: "REPETITIVE_TASK_ALERT", title: "Similar tasks noticed", link: "/dashboard/tasks",
-      body: `Similar tasks were submitted ${c.count} times in ${c.spanDays} day${c.spanDays === 1 ? "" : "s"} ("${c.sampleTitle.slice(0, 60)}"). This is not a finding of misconduct. You can add an explanation in Daily Tasks.`,
+      type: "REPETITIVE_TASK_ALERT", title: byEvidence ? "Repeated proof noticed" : "Similar tasks noticed", link: "/dashboard/tasks",
+      body: byEvidence
+        ? `${c.reason} This is not a finding of misconduct. You can add an explanation in Daily Tasks.`.slice(0, 400)
+        : `Similar tasks were submitted ${c.count} times in ${c.spanDays} day${c.spanDays === 1 ? "" : "s"} ("${c.sampleTitle.slice(0, 60)}"). This is not a finding of misconduct. You can add an explanation in Daily Tasks.`,
     });
   } catch (e) {
     console.error("[repetition] notice failed:", e instanceof Error ? e.message : e);

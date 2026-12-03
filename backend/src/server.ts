@@ -17,6 +17,7 @@ import ticketRoutes from "./modules/tickets/tickets.routes.js";
 import queryRoutes from "./modules/queries/queries.routes.js";
 import managementTalkRoutes from "./modules/management-talk/management.routes.js";
 import photoRoutes from "./modules/photos/photos.routes.js";
+import kpiRoutes from "./modules/kpi/kpi.routes.js";
 import onboardingRoutes from "./modules/onboarding/onboarding.routes.js";
 import payrollRoutes from "./modules/payroll/payroll.routes.js";
 import holidayRoutes from "./modules/holidays/holidays.routes.js";
@@ -145,6 +146,7 @@ api.use("/auth", authRoutes);
 // in and see their checklist, but cannot record a minute of work.
 api.use("/tracker", requireAuth, requireTrackerAccess, trackerRoutes);
 api.use("/tasks", requireAuth, requireTrackerAccess, taskRoutes);
+api.use("/kpi", requireAuth, requireTrackerAccess, kpiRoutes);
 api.use("/reports", reportRoutes);
 api.use("/admin", adminRoutes);
 api.use("/tickets", ticketRoutes);

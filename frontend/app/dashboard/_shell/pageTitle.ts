@@ -45,6 +45,7 @@ export const EXTRA_TITLES: [string, string][] = [
   ["/dashboard/team-attendance", "Attendance"],
   ["/dashboard/team", "Attendance"],
   ["/dashboard/approvals", "Tasks & Performance"],
+  ["/dashboard/kpi", "KPI Management"],
   ["/dashboard/reports", "Reports & Analytics"],
   ["/dashboard/leave", "Leave"],
   ["/dashboard/history", "My History"],

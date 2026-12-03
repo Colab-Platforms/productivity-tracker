@@ -12,7 +12,7 @@ export type AuditAction = (typeof ACTIONS)[number];
 
 export const MODULES = [
   "Authentication", "Attendance", "Tasks", "Employees", "Teams & rules", "Leave", "Tickets", "Documents",
-  "Payroll", "Holidays", "Offers", "Projects", "Policies", "Companies", "Meetings", "Security", "Other",
+  "Payroll", "Holidays", "Offers", "Projects", "Policies", "Companies", "Meetings", "KPI", "Security", "Other",
 ] as const;
 
 export type Classified = {
@@ -62,6 +62,12 @@ const RULES: Rule[] = [
   { method: "POST", re: /^\/api\/tracker\/meeting\/end$/, module: "Meetings", action: "UPDATE", summary: "Ended a tracked meeting" },
   { method: "POST", re: /^\/api\/tracker\/alerts\/:id\/ack$/, module: "Attendance", action: "UPDATE", summary: "Acknowledged an alert", recordType: "Alert" },
 
+  { method: "POST", re: /^\/api\/kpi$/, module: "KPI", action: "CREATE", summary: "Created a KPI", recordType: "Kpi" },
+  { method: "PATCH", re: /^\/api\/kpi\/:id$/, module: "KPI", action: "UPDATE", summary: "Updated a KPI", recordType: "Kpi" },
+  { method: "POST", re: /^\/api\/kpi\/assign$/, module: "KPI", action: "UPDATE", summary: "Assigned KPIs", recordType: "Kpi" },
+  { method: "POST", re: /^\/api\/kpi\/assignments\/:id\/active$/, module: "KPI", action: "UPDATE", summary: "Changed a KPI assignment", recordType: "Kpi" },
+  { method: "POST", re: /^\/api\/kpi\/assignments\/:id\/schedules$/, module: "KPI", action: "CREATE", summary: "Scheduled a KPI", recordType: "Kpi" },
+  { method: "DELETE", re: /^\/api\/kpi\/schedules\/:id$/, module: "KPI", action: "DELETE", summary: "Removed a scheduled KPI date", recordType: "Kpi" },
   { method: "POST", re: /^\/api\/tasks$/, module: "Tasks", action: "CREATE", summary: "Proposed a task" },
   { method: "POST", re: /^\/api\/tasks\/previous$/, module: "Tasks", action: "CREATE", summary: "Added a previous task", recordType: "PreviousTask" },
   { method: "PATCH", re: /^\/api\/tasks\/previous\/:id$/, module: "Tasks", action: "UPDATE", summary: "Edited a previous task", recordType: "PreviousTask" },
