@@ -793,7 +793,10 @@ export async function deleteMyTask(userId: string, taskId: string) {
 export async function listForApproval(
   managerId: string,
   range?: { from?: string; to?: string },
-  filters?: HrFilters
+  filters?: HrFilters,
+  // `taggedOnly`: for the approvals tab of an Employee who may approve tasks (a Productivity Supervisor with the approve permission). Only the tasks TAGGED to this
+  // person are returned, nobody else's. Tasks & Performance does not ask for it, so a supervisor still monitors the whole queue there, read-only.
+  opts?: { taggedOnly?: boolean }
 ) {
   const ctx = await userContext(managerId);
   // A Productivity Supervisor (an Employee with a monitoring row) reads every task of every company, strictly read-only: no row is ever actionable
@@ -840,6 +843,14 @@ export async function listForApproval(
   if (filters && isFiltering(filters)) {
     const keep = new Set((await resolvePeople(managerId, filters)).ids);
     userIds = allIds.filter((id) => keep.has(id));
+  }
+  // Approvals tab of a task approver who is an Employee: ONLY the tasks tagged to him (within the dates asked for), and only the people who tagged him.
+  let onlyTaggedIds: string[] | null = null;
+  if (supervisor && opts?.taggedOnly && (await entryReady())) {
+    const tg = await prisma.taskEntryDetail.findMany({ where: { taggedManagerId: managerId }, select: { taskId: true } });
+    const mine = tg.length ? await prisma.dailyTask.findMany({ where: { AND: [{ id: { in: tg.map((t) => t.taskId) } }, dateFilter, await activeTasks()] }, select: { id: true, userId: true } }) : [];
+    onlyTaggedIds = mine.map((r) => r.id);
+    userIds = [...new Set(mine.map((r) => r.userId))];
   }
   const scope = { orgTotal: allIds.length, filteredTotal: userIds.length };
 
@@ -898,7 +909,7 @@ export async function listForApproval(
     prisma.dailyTask.findMany({
       where: {
         ...(await activeTasks()),
-        OR: [{ AND: [{ userId: { in: userIds } }, dateFilter] }, { id: { in: extraTaskIds } }],
+        OR: onlyTaggedIds ? [{ id: { in: onlyTaggedIds } }] : [{ AND: [{ userId: { in: userIds } }, dateFilter] }, { id: { in: extraTaskIds } }],
       },
       include: {
         team: { select: { id: true, name: true } },

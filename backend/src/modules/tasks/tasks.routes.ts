@@ -359,7 +359,7 @@ router.get("/review/queue", async (req, res) => {
     res.json(await tasks.listForApproval(req.user!.userId, {
       from: req.query.from ? String(req.query.from) : undefined,
       to: req.query.to ? String(req.query.to) : undefined,
-    }, parseFilters(req.query as Record<string, unknown>)));
+    }, parseFilters(req.query as Record<string, unknown>), { taggedOnly: String(req.query.taggedOnly ?? "") === "1" }));
   } catch (e) {
     fail(res, e);
   }

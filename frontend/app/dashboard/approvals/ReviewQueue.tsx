@@ -272,7 +272,9 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
 
   const range = rangeFor(preset, today, customFrom, customTo);
   const fq = staff ? filterQuery(filters) : "";
-  const path = range ? `/tasks/review/queue?from=${range.from}&to=${range.to}${fq ? `&${fq}` : ""}` : `/tasks/review/queue${fq ? `?${fq}` : ""}`;
+  // An Employee who may approve tasks sees only the tasks tagged to them here (the server also decides what they may see).
+  const qs = [range ? `from=${range.from}&to=${range.to}` : "", fq, allowEmployee && me?.role === "EMPLOYEE" ? "taggedOnly=1" : ""].filter(Boolean).join("&");
+  const path = `/tasks/review/queue${qs ? `?${qs}` : ""}`;
   const waitingForDates = preset === "custom" && !range; // custom needs both ends before anything is asked
 
   // The only place the queue is fetched. The same dates are used by the first load, the 30-second refresh and
