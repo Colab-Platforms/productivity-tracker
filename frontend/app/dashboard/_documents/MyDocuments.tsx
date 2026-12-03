@@ -77,7 +77,7 @@ export function MyDocuments() {
     setNotice("");
     try {
       await apiPost("/onboarding/me/documents", { requirementId: id, fileName: file.name, data: await readFile(file), mimeType: file.type });
-      setNotice("Uploaded. It is now Pending Verification: HR will review it.");
+      setNotice("Uploaded. It is now Pending HR Verification: HR will review it.");
       setReload((n) => n + 1);
     } catch (e) {
       setError((e as Error).message);
@@ -113,7 +113,7 @@ export function MyDocuments() {
             </div>
           )}
           <div className="flex flex-wrap gap-2 text-xs">
-            {([["Required", mine.data.summary.required, "bg-indigo-50 text-indigo-700"], ["Verified", mine.data.summary.verified, "bg-emerald-50 text-emerald-700"], ["Pending verification", mine.data.summary.submitted, "bg-amber-50 text-amber-700"], ["Rejected", mine.data.summary.rejected, "bg-red-50 text-red-600"], ["Not submitted", mine.data.summary.missing, "bg-slate-100 text-slate-600"]] as const).map(([l, n, c]) => (
+            {([["Required", mine.data.summary.required, "bg-indigo-50 text-indigo-700"], ["Approved", mine.data.summary.verified, "bg-emerald-50 text-emerald-700"], ["Pending HR Verification", mine.data.summary.submitted, "bg-amber-50 text-amber-700"], ["Rejected", mine.data.summary.rejected, "bg-red-50 text-red-600"], ["Not Uploaded", mine.data.summary.missing, "bg-slate-100 text-slate-600"]] as const).map(([l, n, c]) => (
               <span key={l} className={`rounded-full px-3 py-1 font-medium ${c}`}>{l} {n}</span>
             ))}
           </div>
@@ -129,10 +129,10 @@ export function MyDocuments() {
                   {i.description && <p className="text-sm text-slate-500">{i.description}</p>}
                   {i.fileName && <p className="mt-0.5 text-xs text-slate-400">{i.fileName} · uploaded {date(i.uploadedAt)}</p>}
                   {i.status === "REJECTED" && i.rejectionReason && <p className="mt-1 rounded-lg bg-red-50 px-3 py-1.5 text-sm text-red-700">Rejected{i.reviewedBy ? ` by ${i.reviewedBy}` : ""}: {i.rejectionReason}</p>}
-                  {i.status === "VERIFIED" && i.reviewedBy && <p className="mt-0.5 text-xs text-emerald-700">Verified by {i.reviewedBy}{i.reviewedAt ? ` on ${date(i.reviewedAt)}` : ""}</p>}
+                  {i.status === "VERIFIED" && i.reviewedBy && <p className="mt-0.5 text-xs text-emerald-700">Approved by {i.reviewedBy}{i.reviewedAt ? ` on ${date(i.reviewedAt)}` : ""}</p>}
                 </div>
                 <div className="flex items-center gap-2">
-                  <Chip s={i.status} label={i.status === "SUBMITTED" ? "Pending verification" : i.statusLabel} />
+                  <Chip s={i.status} label={i.statusLabel} />
                   {i.documentId && i.fileName && <button onClick={() => viewFile(i.documentId as string).catch((e: Error) => setError(e.message))} className="rounded-lg border border-indigo-100 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">View</button>}
                   {i.uploadedByEmployee ? (
                     i.status !== "VERIFIED" && (

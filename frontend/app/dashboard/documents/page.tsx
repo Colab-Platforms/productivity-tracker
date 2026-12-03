@@ -113,7 +113,7 @@ function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
       {t.data && t.data.rows.length > 0 && (
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
-            <thead><tr className="text-xs text-slate-400"><th className="py-2 font-medium">Employee</th><th className="py-2 font-medium">Type</th><th className="py-2 text-right font-medium">Required</th><th className="py-2 text-right font-medium">Verified</th><th className="py-2 text-right font-medium">Waiting</th><th className="py-2 text-right font-medium">Rejected</th><th className="py-2 text-right font-medium">Missing</th><th className="py-2" /></tr></thead>
+            <thead><tr className="text-xs text-slate-400"><th className="py-2 font-medium">Employee</th><th className="py-2 font-medium">Type</th><th className="py-2 text-right font-medium">Required</th><th className="py-2 text-right font-medium">Approved</th><th className="py-2 text-right font-medium">Pending HR Verification</th><th className="py-2 text-right font-medium">Rejected</th><th className="py-2 text-right font-medium">Not Uploaded</th><th className="py-2" /></tr></thead>
             <tbody className="divide-y divide-indigo-100">
               {t.data.rows.map((r) => (
                 <tr key={r.id} onClick={() => setOpenId(r.id)} className="cursor-pointer hover:bg-indigo-50/40">
@@ -210,22 +210,22 @@ function ChecklistModal({ userId, onClose, onChanged }: { userId: string; onClos
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-medium text-slate-900">{i.name} <span className="ml-1 text-xs font-normal text-slate-400">{i.isMandatory ? "Required" : "Optional"}{i.uploadedByEmployee ? "" : " · HR uploads"}</span></p>
                   <div className="flex items-center gap-2">
-                    <Chip s={i.status} label={i.status === "SUBMITTED" ? "Pending verification" : i.statusLabel} />
+                    <Chip s={i.status} label={i.statusLabel} />
                     {/* Employees upload their own documents. HR can upload only the documents that are HR's own (for example a signed contract). */}
                     {!i.uploadedByEmployee && <button disabled={busy} onClick={() => { setUploadFor(i.requirementId); picker.current?.click(); }} className="rounded-lg border border-indigo-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">{i.documentId ? "Replace" : "Upload"}</button>}
                     {i.documentId && i.fileName && <button onClick={() => viewFile(i.documentId as string).catch((e: Error) => setErr(e.message))} className="rounded-lg border border-indigo-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">View</button>}
                     {i.documentId && i.status === "SUBMITTED" && (
                       <>
-                        <button disabled={busy} onClick={() => review(i.documentId as string, true)} className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50">Verify</button>
+                        <button disabled={busy} onClick={() => review(i.documentId as string, true)} className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50">Approve</button>
                         <button disabled={busy} onClick={() => { setRejecting(rejecting === i.documentId ? null : (i.documentId as string)); setReason(""); }} className="rounded-lg border border-red-200 px-3 py-1 text-xs font-medium text-red-600 hover:bg-red-50">Reject</button>
                       </>
                     )}
                   </div>
                 </div>
-                {i.status === "NOT_SUBMITTED" && i.uploadedByEmployee && <p className="mt-1 text-xs text-slate-500">Not submitted yet. The employee uploads this document from My Profile.</p>}
+                {i.status === "NOT_SUBMITTED" && i.uploadedByEmployee && <p className="mt-1 text-xs text-slate-500">Not uploaded yet. The employee uploads this document from My Profile.</p>}
                 {i.documentId && i.fileName && (
                   <p className="mt-1 text-xs text-slate-500">
-                    {i.fileName} · uploaded {date(i.uploadedAt)}{i.reviewedAt ? ` · ${i.status === "VERIFIED" ? "verified" : "reviewed"} ${date(i.reviewedAt)}${i.reviewedBy ? ` by ${i.reviewedBy}` : ""}` : ""}
+                    {i.fileName} · uploaded {date(i.uploadedAt)}{i.reviewedAt ? ` · ${i.status === "VERIFIED" ? "approved" : "reviewed"} ${date(i.reviewedAt)}${i.reviewedBy ? ` by ${i.reviewedBy}` : ""}` : ""}
                     <button type="button" onClick={() => setHistoryOf(historyOf === i.documentId ? null : (i.documentId as string))} className="ml-2 font-medium text-indigo-700 hover:underline">{historyOf === i.documentId ? "Hide history" : "History"}</button>
                   </p>
                 )}

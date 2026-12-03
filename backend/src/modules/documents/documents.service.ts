@@ -21,7 +21,7 @@ import { isApplicable, scopeMap, typesOf } from "../onboarding/onboarding.servic
 export const EMPLOYMENT_TYPES = ["PERMANENT", "PROBATION", "CONTRACT", "INTERN"] as const;
 const STAFF = ["HR", "ADMIN"];
 
-export const STATUS_LABEL = { NOT_SUBMITTED: "Not submitted", SUBMITTED: "Submitted", VERIFIED: "Verified", REJECTED: "Rejected" } as const;
+export const STATUS_LABEL = { NOT_SUBMITTED: "Not Uploaded", SUBMITTED: "Pending HR Verification", VERIFIED: "Approved", REJECTED: "Rejected" } as const;
 type Status = keyof typeof STATUS_LABEL;
 
 // The existing workflow has REQUESTED/SUBMITTED/APPROVED/REJECTED; people see the four plain words.
