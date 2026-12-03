@@ -995,7 +995,7 @@ export default function TodayView() {
 
           {correctionSent && <p className="mt-3 rounded-xl bg-emerald-50 px-4 py-2.5 text-sm text-emerald-700">Correction request sent. HR has been notified. Track it under Attendance corrections.</p>}
           <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 py-4 text-xs text-slate-600">
-            {([["work", "Working time"], ["break", "Break"], ["washroom", "Washroom"], ["overtime", "Overtime"], ["late", "Late"]] as const).map(([k, label]) => (
+            {([["work", "Working time"], ["break", "Break"], ["overtime", "Overtime"], ["late", "Late"]] as const).map(([k, label]) => (
               <span key={k} className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: SEG_COLOR[k] }} />{label}</span>
             ))}
           </div>
