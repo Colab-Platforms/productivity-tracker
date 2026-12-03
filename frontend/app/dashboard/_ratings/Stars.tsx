@@ -82,8 +82,9 @@ export function RateControl({ initial, initialComment, busy, onSave, saveLabel =
   const [comment, setComment] = useState(initialComment ?? "");
   const [minutes, setMinutes] = useState(timeDefaultMinutes ? String(timeDefaultMinutes) : "");
   return (
-    <div className="flex w-full flex-col gap-2 sm:w-auto sm:min-w-[19rem]">
+    <div className="flex w-full min-w-0 flex-col gap-2 lg:max-w-[32rem]">
       <StarPicker value={stars} onChange={setStars} disabled={busy} />
+      <div className={`grid min-w-0 gap-2 ${showTime ? "sm:grid-cols-[minmax(0,1fr)_minmax(9rem,11rem)]" : ""}`}>
       <textarea
         value={comment}
         maxLength={COMMENT_MAX}
@@ -91,16 +92,17 @@ export function RateControl({ initial, initialComment, busy, onSave, saveLabel =
         disabled={busy}
         onChange={(e) => setComment(e.target.value)}
         placeholder="Optional comment for the employee"
-        className="w-full resize-y break-words rounded-xl border border-indigo-100 bg-white px-3 py-2 text-xs text-slate-800 [overflow-wrap:anywhere]"
+        className="w-full min-w-0 resize-y break-words rounded-xl border border-indigo-100 bg-white px-3 py-2 text-xs text-slate-800 [overflow-wrap:anywhere]"
       />
       {showTime && (
-        <label className="block text-xs text-slate-500">
+        <label className="block min-w-0 text-xs text-slate-500">
           Reasonable time for this work (minutes)
           <input type="number" min={1} max={1440} value={minutes} disabled={busy} onChange={(e) => setMinutes(e.target.value)} data-testid="expected-minutes" placeholder="Your estimate in minutes"
             className="mt-1 w-full rounded-xl border border-indigo-100 bg-white px-3 py-1.5 text-xs text-slate-800" />
-          <span className="mt-0.5 block text-[11px] text-slate-400">Your own assessment of how long this work should reasonably take, not the time the employee worked (that is shown above and cannot be edited). Entered after completion, so it is recorded as a post-completion estimate.</span>
         </label>
       )}
+      </div>
+      {showTime && <p className="text-[11px] leading-snug text-slate-400">Your own assessment of how long this work should reasonably take, not the time the employee worked (that is shown above and cannot be edited). Entered after completion, so it is recorded as a post-completion estimate.</p>}
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] text-slate-400">{comment.length}/{COMMENT_MAX}</span>
         <button

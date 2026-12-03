@@ -21,25 +21,31 @@ export function TimeReviewBox({ timer, timeReview }: { timer?: TaskTimerData | n
   const expectedMin = timeReview ? minutesOf(timeReview.expectedSeconds) : null;
   const diff = actualMin != null && expectedMin != null ? actualMin - expectedMin : null;
   return (
-    <div className="mt-2 rounded-xl bg-slate-50 px-3 py-2 text-xs" data-testid="time-review">
-      <p className="text-slate-500">
-        Started <span className="text-slate-700">{tracked ? stamp(timer?.firstStartedAt, tz) : "—"}</span> · Submitted <span className="text-slate-700">{tracked ? stamp(timer?.lastSubmittedAt, tz) : "—"}</span>
-        {timer?.running ? <span className="ml-2 text-emerald-600">running now</span> : null}
-        {timer?.pausedReason ? <span className="ml-2 text-amber-700">paused ({timer.pausedReason === "BREAK" ? "break" : "clock-out"})</span> : null}
-      </p>
-      <div className="mt-1 grid grid-cols-2 gap-3">
-        <div>
+    // Four fields on one aligned grid (two columns on a narrow card, four from a wide one), always the same order: Started, Submitted, Actual, Reasonable.
+    <div className="mt-2 rounded-xl bg-slate-50 px-3 py-2.5 text-xs" data-testid="time-review">
+      <div className="grid grid-cols-2 gap-x-6 gap-y-2.5 xl:grid-cols-4">
+        <div className="min-w-0">
+          <p className="text-slate-400">Started</p>
+          <p className="font-medium text-slate-700">{tracked ? stamp(timer?.firstStartedAt, tz) : "—"}</p>
+          {timer?.running ? <p className="text-emerald-600">running now</p> : null}
+          {timer?.pausedReason ? <p className="text-amber-700">paused ({timer.pausedReason === "BREAK" ? "break" : timer.pausedReason === "HUDDLE" ? "Team Huddle" : timer.pausedReason === "MEETING" ? "meeting" : "clock-out"})</p> : null}
+        </div>
+        <div className="min-w-0">
+          <p className="text-slate-400">Submitted</p>
+          <p className="font-medium text-slate-700">{tracked ? stamp(timer?.lastSubmittedAt, tz) : "—"}</p>
+        </div>
+        <div className="min-w-0">
           <p className="text-slate-400">Actual time taken (tracked, read-only)</p>
           <p className="text-sm font-semibold text-slate-900" data-testid="actual-time">{tracked ? durationShort(live) : "Not Tracked"}</p>
         </div>
-        <div>
+        <div className="min-w-0">
           <p className="text-slate-400">Reasonable time for this work (your estimate)</p>
           <p className="text-sm font-semibold text-slate-900" data-testid="reasonable-time">{expectedMin != null ? durationShort(timeReview!.expectedSeconds) : "Not set"}</p>
           {timeReview && <p className="text-[11px] text-slate-400" data-testid="estimate-label">Set after completion{timeReview.reviewedAt ? ` · ${stamp(timeReview.reviewedAt, tz)}` : ""}</p>}
         </div>
       </div>
       {diff != null && (
-        <p className="mt-1 text-slate-600" data-testid="time-diff">
+        <p className="mt-2 border-t border-slate-200/70 pt-1.5 text-slate-600" data-testid="time-diff">
           Actual {actualMin} min · Reasonable {expectedMin} min · Difference <span className={diff > 0 ? "font-medium text-amber-700" : "font-medium text-emerald-700"}>{diff > 0 ? "+" : ""}{diff} min</span>
         </p>
       )}

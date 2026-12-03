@@ -190,7 +190,7 @@ export default function AssignedByMe({ assigner = false }: { assigner?: boolean 
       {shown.length === 0 ? (
         <p className="rounded-2xl bg-white p-6 text-center text-sm text-slate-500 shadow-[var(--shadow-card)]">{tasks.length === 0 ? (assigner ? "You have not assigned any tasks yet. Use Assign New Task to start." : "You have not assigned any tasks yet. Use Assign task to start.") : "No tasks match this filter."}</p>
       ) : (
-        <ul className="space-y-3">
+        <ul className="grid items-start gap-3 min-[1700px]:grid-cols-2">
           {shown.map((t) => (
             <li key={t.id} data-testid="assigned-card" className="rounded-2xl bg-white p-4 shadow-[var(--shadow-card)]">
               <div className="flex flex-wrap items-start justify-between gap-2">
