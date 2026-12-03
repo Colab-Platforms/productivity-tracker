@@ -9,7 +9,7 @@ const reqFront = createRequire(path.resolve(import.meta.dirname, "../../frontend
 const { io } = reqFront("socket.io-client");
 const { prisma } = await import("../src/lib/prisma.js");
 const bcrypt = (await import("bcryptjs")).default;
-const HOST = "http://localhost:5012", API = process.env.TEST_API || HOST + "/api", PW = "Hud@12345678";
+const API = process.env.TEST_API || "http://localhost:5012/api", HOST = API.replace(new RegExp("\\/api$"), ""), PW = "Hud@12345678";
 let pass = 0, fail = 0;
 const ok = (n: string, c: boolean, x?: unknown) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (c ? "" : "  -> " + JSON.stringify(x)?.slice(0, 280))); };
 const call = async (m: string, p: string, t?: string, b?: unknown) => { const r = await fetch(API + p, { method: m, headers: { "content-type": "application/json", ...(t ? { authorization: "Bearer " + t } : {}) }, body: b !== undefined ? JSON.stringify(b) : undefined }); return { s: r.status, b: await r.json().catch(() => ({})) as any }; };
@@ -116,6 +116,45 @@ ok("no attendance/session record was created by ending the huddle", (await sql`s
 await sleep(60000 / 60);
 const later = await sql`select "leftAt" from meeting_participation where "meetingId"=${mid}::uuid and "userId"=${e1}::uuid`;
 ok("time passing later does not extend the ended participation", later[0].leftAt.getTime() === row(e1).leftAt.getTime());
+
+console.log("\n## a huddle PAST its scheduled end with people still in: the manager can still end it for everyone");
+{
+  // started 50 minutes ago, scheduled to end 20 minutes ago. E1 and E2 are still in, E3 left on their own, E4 never joined, and the organizer is in too.
+  const m2 = (await sql`insert into meetings (id,"platformId","organizerId",title,"startsAt","endsAt","updatedAt") values (gen_random_uuid(),${A}::uuid,${mgr}::uuid,'Overrunning huddle', now() - interval '50 minutes', now() - interval '20 minutes', now()) returning id::text`)[0].id as string;
+  await sql`insert into meeting_tracking ("meetingId","platformId","lateAfterMinutes","createdById") values (${m2}::uuid,${A}::uuid,5,${mgr}::uuid)`;
+  for (const u of [e1, e2, e3, e4]) await sql`insert into meeting_attendees (id,"meetingId","userId") values (gen_random_uuid(),${m2}::uuid,${u}::uuid)`;
+  await sql`insert into meeting_participation (id,"meetingId","platformId","userId","joinedAt","updatedAt") values (gen_random_uuid(),${m2}::uuid,${A}::uuid,${e1}::uuid, now() - interval '48 minutes', now()), (gen_random_uuid(),${m2}::uuid,${A}::uuid,${e2}::uuid, now() - interval '47 minutes', now()), (gen_random_uuid(),${m2}::uuid,${A}::uuid,${mgr}::uuid, now() - interval '49 minutes', now())`;
+  await sql`insert into meeting_participation (id,"meetingId","platformId","userId","joinedAt","leftAt","durationSeconds","endedBy","updatedAt") values (gen_random_uuid(),${m2}::uuid,${A}::uuid,${e3}::uuid, now() - interval '48 minutes', now() - interval '30 minutes', 1080, 'SELF', now())`;
+  const mine = async (t: string) => ((await call("GET", "/meetings?scope=upcoming", t)).b.meetings ?? []).find((m: any) => m.id === m2);
+  const lo = await mine(T.M);
+  ok("the organizer still sees the huddle after its scheduled end, as past but with people in it", !!lo && lo.state === "past", lo && { state: lo.state, canEnd: lo.canEnd });
+  ok("and the End Huddle for everyone control is offered to him (this was the missing button)", lo?.canEnd === true, lo?.canEnd);
+  ok("an invited employee is never offered it", (await mine(T.E1))?.canEnd !== true && (await mine(T.E4))?.canEnd !== true);
+  ok("another manager and HR never see it or the control", !(await mine(T.OM)) && (await mine(T.HR))?.canEnd !== true);
+  // an organizer who is NOT in the huddle himself still keeps the card while others are in
+  await sql`delete from meeting_participation where "meetingId"=${m2}::uuid and "userId"=${mgr}::uuid`;
+  const lo2 = await mine(T.M);
+  ok("the organizer keeps the card and the control even when he is not one of the people still in", !!lo2 && lo2.canEnd === true, lo2 && { state: lo2.state, canEnd: lo2.canEnd });
+  await sql`insert into meeting_participation (id,"meetingId","platformId","userId","joinedAt","updatedAt") values (gen_random_uuid(),${m2}::uuid,${A}::uuid,${mgr}::uuid, now() - interval '49 minutes', now())`;
+  // the manager's own End Huddle (his personal leave) is a different action and does not end it for the others
+  const mine1 = await call("POST", `/meetings/${m2}/leave`, T.M);
+  const stillIn = (await sql`select count(*)::int n from meeting_participation where "meetingId"=${m2}::uuid and "leftAt" is null`)[0].n;
+  ok("the manager's own End Huddle ends only his participation: E1 and E2 are still in", mine1.s === 200 && stillIn === 2, { s: mine1.s, stillIn });
+  const lo3 = await mine(T.M);
+  ok("with others still in, the control is still offered after he left himself", lo3?.canEnd === true, lo3?.canEnd);
+  const end = await call("POST", `/meetings/${m2}/end`, T.M);
+  ok("End Huddle for everyone works past the scheduled end", end.s === 200, end);
+  const rows = await sql`select "userId"::text u, "endedBy" b, "durationSeconds" d, to_char("leftAt",'HH24:MI:SS') l from meeting_participation where "meetingId"=${m2}::uuid order by "userId"`;
+  const byUser = new Map(rows.map((r: any) => [r.u, r]));
+  ok("E1 and E2 were ended by the manager at the SAME moment", byUser.get(e1)?.b === "MANAGER" && byUser.get(e2)?.b === "MANAGER" && byUser.get(e1)?.l === byUser.get(e2)?.l, [byUser.get(e1), byUser.get(e2)]);
+  ok("their durations are join to that moment (about 48 and 47 minutes)", byUser.get(e1)?.d >= 47 * 60 && byUser.get(e1)?.d <= 49 * 60 && byUser.get(e2)?.d >= 46 * 60 && byUser.get(e2)?.d <= 48 * 60, [byUser.get(e1)?.d, byUser.get(e2)?.d]);
+  ok("E3 (already left on their own) keeps their own time and E4 (never joined) has no record", byUser.get(e3)?.b === "SELF" && byUser.get(e3)?.d === 1080 && !byUser.has(e4));
+  ok("nobody is left in the huddle", (await sql`select count(*)::int n from meeting_participation where "meetingId"=${m2}::uuid and "leftAt" is null`)[0].n === 0);
+  const after = await mine(T.M);
+  ok("afterwards the control is gone (nobody is in, it is over), and a second press is refused", (!after || after.canEnd !== true) && (await call("POST", `/meetings/${m2}/end`, T.M)).s === 409);
+  const hist = (await call("GET", "/meetings?scope=past", T.M)).b.meetings ?? [];
+  ok("the ended huddle shows in the organizer's history", hist.some((m: any) => m.id === m2));
+}
 
 for (const k of Object.keys(sockets)) sockets[k].s.close();
 await wipe();

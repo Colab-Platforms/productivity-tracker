@@ -17,6 +17,7 @@ export type TRAttendance = {
   userId: string; date: string; loginAt: string | null; logoutAt: string | null; workedHours: number | null; productiveHours: number | null; breakHours: number | null;
   washroomHours: number | null; huddleHours: number | null; status: string; statusLabel: string; arrival?: string | null; arrivalMinutes?: number | null; arrivalLimit?: string | null;
   lateReason?: string | null; correctedBy?: string | null; lateMinutes: number | null; earlyDepartureMinutes: number | null; leaveType: string | null; holidayName: string | null;
+  absentOnLeave?: boolean; // absent with an approved leave on record: counted as absent, the leave is shown beside it
   note: string | null; tasksCompleted: number; tasksPlanned: number | null;
 };
 export type TRTask = {
@@ -90,7 +91,7 @@ export function indexOf(data: TeamReportData): Index {
 
 // ---------------------------------------------------------------------------------------------- the per-person summary (plain counts and sums)
 export type Summary = {
-  daysInPeriod: number; present: number; halfDays: number; absent: number; leaveDays: number; holidays: number; weekOffs: number; notTracked: number;
+  daysInPeriod: number; present: number; halfDays: number; absent: number; absentOnLeave: number; leaveDays: number; holidays: number; weekOffs: number; notTracked: number;
   lateLogins: number; lateRemarks: number; workedSec: number; productiveSec: number; breakSec: number; washroomSec: number; huddleSec: number;
   meetingsJoined: number; meetingSec: number; submitted: number; waiting: number; approved: number; rejected: number; todo: number; inProgress: number; blocked: number; completed: number; counted: number;
   rated: number; ratings: string; taskHours: number; leaveTaken: number; leavePending: number; leaveRejected: number; corrections: number;
@@ -108,6 +109,7 @@ export function summaryOf(data: TeamReportData, ix: Index, id: string): Summary 
   return {
     daysInPeriod: data.days,
     present: att.filter((r) => r.status === "PRESENT").length, halfDays: att.filter((r) => r.status === "HALF_DAY").length, absent: att.filter((r) => r.status === "ABSENT" || r.status === "NOT_CLOCKED_IN").length,
+    absentOnLeave: att.filter((r) => r.absentOnLeave === true).length, // already inside `absent`
     leaveDays: att.filter((r) => r.status === "LEAVE").length, holidays: att.filter((r) => r.status === "HOLIDAY").length, weekOffs: att.filter((r) => r.status === "WEEK_OFF").length,
     notTracked: att.filter((r) => r.status === "NOT_TRACKED").length,
     lateLogins: att.filter(isLateArrival).length, lateRemarks: att.filter(hasTypedRemark).length,
@@ -394,7 +396,7 @@ export function employeeSheet(data: TeamReportData, ix: Index, id: string, name:
   const preamble: [string, string | number][] = [
     ["Employee", p.name], ["Employee ID", p.employeeCode ?? ""], ["Designation", p.designation ?? ""], ["Company", p.company ?? ""], ["Reporting manager", p.reportingManager ?? "Not assigned"],
     ["Project(s)", p.projects.join(", ")], ["Period", periodLabel(data)],
-    ["Attendance", `${s.present} present, ${s.halfDays} half day, ${s.absent} absent, ${s.leaveDays} leave, ${s.holidays} holiday, ${s.weekOffs} week-off, ${s.lateLogins} late login(s)`],
+    ["Attendance", `${s.present} present, ${s.halfDays} half day, ${s.absent} absent${s.absentOnLeave > 0 ? ` (${s.absentOnLeave} of them have an approved leave)` : ""}, ${s.leaveDays} leave on a day off, ${s.holidays} holiday, ${s.weekOffs} week-off, ${s.lateLogins} late login(s)`],
     ["Total working / productive / break", `${hhmm(s.workedSec)} / ${hhmm(s.productiveSec)} / ${hhmm(s.breakSec)}  (washroom ${hhmm(s.washroomSec)}, Team Huddle ${hhmm(s.huddleSec)} inside productive)`],
     ["Meetings", `${s.meetingsJoined} joined, ${hhmm(s.meetingSec)} recorded participation`],
     ["Tasks", `${s.submitted} submitted, ${s.approved} approved, ${s.waiting} waiting, ${s.rejected} rejected, ${s.completed} completed, ${s.blocked} blocked, ${s.rated} rated${s.ratings ? ` (${s.ratings})` : ""}`],

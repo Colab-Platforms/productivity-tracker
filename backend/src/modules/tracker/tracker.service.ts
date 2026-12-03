@@ -1,4 +1,4 @@
-import { pauseRunningTasks } from "../tasks/tasks.meetingPause.js";
+import { pauseRunningTasks, resumePausedTasks } from "../tasks/tasks.meetingPause.js";
 import { prisma } from "../../lib/prisma.js";
 import { NOT_ADMIN, withoutAdmins } from "../../lib/tracked.js";
 import { weightOf, weightedPerformance } from "../tasks/tasks.weighted.js";
@@ -583,6 +583,9 @@ export async function endMeetingForAll(managerId: string) {
   for (const sessionId of Array.from(new Set(open.map((m) => m.workSessionId)))) {
     await recompute(sessionId);
   }
+  // the live meeting is over: the tasks it stopped run again (for each person who had joined it)
+  const sess = await prisma.workSession.findMany({ where: { id: { in: Array.from(new Set(open.map((m) => m.workSessionId))) } }, select: { userId: true } });
+  for (const u of new Set(sess.map((x) => x.userId))) await resumePausedTasks(u);
 
   return { ok: true, ended: open.length };
 }
@@ -714,7 +717,9 @@ export async function endMeeting(userId: string) {
     },
   });
 
-  return recompute(session.id);
+  const out = await recompute(session.id);
+  await resumePausedTasks(userId); // the meeting is over: the tasks it stopped run again
+  return out;
 }
 
 // ---------------------------------------------------------------------------

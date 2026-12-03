@@ -152,9 +152,11 @@ const PW = "Lvp@12345678";
   const rep = await call("GET", `/team-attendance/attendance?from=${D1}&to=${D1}`, HR.tok);
   const rrow = (u) => rep.b.rows?.find((r) => r.userId === u.id && r.date === D1);
   ok("the report loads", rep.s === 200, rep);
-  ok("approved leave = Leave in the report", rrow(E.approved)?.status === "LEAVE", rrow(E.approved));
-  ok("approved leave with no day row = Leave in the report", rrow(E.noRow)?.status === "LEAVE", rrow(E.noRow));
-  ok("leave while clocked in = Leave in the report", rrow(E.leaveButIn)?.status === "LEAVE", rrow(E.leaveButIn));
+  // Report rule of 2 Dec 2026 (owner): an approved leave does not hide anyone from the Attendance Report. No clock-in on a working day = ABSENT, flagged as covered by the leave
+  // (the engine, payroll and the calendar keep leave first: the checks above and below this block still prove that).
+  ok("approved leave, no clock-in = ABSENT in the report, flagged as covered by an approved leave, counted in the totals", rrow(E.approved)?.status === "ABSENT" && rrow(E.approved)?.absentOnLeave === true && /approved leave/i.test(rrow(E.approved)?.statusLabel) && rrow(E.approved)?.leaveType, rrow(E.approved));
+  ok("approved leave with no day row and no clock-in = ABSENT (flagged) in the report", rrow(E.noRow)?.status === "ABSENT" && rrow(E.noRow)?.absentOnLeave === true, rrow(E.noRow));
+  ok("leave while clocked in = PRESENT in the report (a valid clock-in), not absent", rrow(E.leaveButIn)?.status === "PRESENT" && rrow(E.leaveButIn)?.absentOnLeave === false, rrow(E.leaveButIn));
   ok("pending / rejected = Absent in the report", rrow(E.rejected)?.status === "ABSENT" && rrow(E.pending)?.status === "ABSENT", [rrow(E.rejected), rrow(E.pending)]);
   ok("the report's arrival column for a half-day leave is Half-day leave, not Absent", rrow(E.halfNoIn)?.arrival === "HALF_DAY_LEAVE", rrow(E.halfNoIn));
 

@@ -101,7 +101,7 @@ export function TaskTimer({ timer, status, onStale, compact = false, taskId, onR
         {forMeeting && taskId && <button type="button" onClick={resume} disabled={resuming} data-testid="task-resume" className="rounded-lg bg-indigo-600 px-2.5 py-0.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-60">{resuming ? "Resuming..." : "Resume task"}</button>}
         {timer.pausedReason === "CLOCKED_OUT" && <span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-700" data-testid="task-timer-paused">Paused due to clock-out</span>}
       </p>
-      {forMeeting && <p className="mt-0.5 text-violet-600" data-testid="task-timer-hint">The task stays paused until you resume it. Meeting time is recorded separately.</p>}
+      {forMeeting && <p className="mt-0.5 text-violet-600" data-testid="task-timer-hint">The task is paused while you are in the meeting and starts again when it ends. Meeting time is recorded separately.</p>}
       {resumeErr && <p role="alert" className="mt-0.5 text-rose-600">{resumeErr}</p>}
       <p className="mt-0.5 text-slate-400">
         {timer.firstStartedAt ? `Started ${dayClock(timer.firstStartedAt, tz)}` : ""}

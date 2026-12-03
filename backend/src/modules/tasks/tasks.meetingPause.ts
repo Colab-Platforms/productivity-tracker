@@ -1,4 +1,4 @@
-// A task's clock stops when its owner joins a Team Huddle or an approved live meeting, and it does NOT start again by itself afterwards: the person resumes it.
+// A task's clock stops when its owner joins a Team Huddle or an approved live meeting, and it starts again BY ITSELF when the meeting ends for that person (they leave, or the meeting is ended).
 //
 // No new table and no new status. The timer already works from `task_work_sessions` (one open session = the task is running). Joining a meeting CLOSES the person's open
 // sessions at the exact join time and records WHY in the session's own `endReason` ("HUDDLE" or "MEETING"). That is the whole pause:
@@ -28,6 +28,34 @@ export async function pauseRunningTasks(userId: string, at: Date, reason: PauseR
     return rows.map((r) => r.taskId);
   } catch (e) {
     console.error("[tasks] could not pause the running tasks for a meeting:", e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
+/**
+ * The meeting is over for this person (they left, or the meeting was ended): the tasks that THE MEETING stopped start running again by themselves, from this moment.
+ * Only tasks whose last session ended for HUDDLE/MEETING, still In Progress, not Blocked, and only when the person is no longer inside another meeting. A task the person
+ * paused or changed themselves (To Do, Blocked, Completed) is never restarted. Never throws.
+ */
+export async function resumePausedTasks(userId: string): Promise<string[]> {
+  try {
+    if (!(await timerReady())) return [];
+    if (await inMeetingNow(userId)) return [];
+    const rows = await prisma.$queryRaw<{ id: string; platformId: string }[]>`
+      select t.id, t."platformId" from daily_tasks t
+       where t."userId" = ${userId}::uuid and t.status = 'IN_PROGRESS'
+         and not exists (select 1 from task_work_sessions o where o."taskId" = t.id and o."endedAt" is null)
+         and (select s."endReason" from task_work_sessions s where s."taskId" = t.id order by s."startedAt" desc limit 1) in ('HUDDLE', 'MEETING')
+         and not coalesce((select d."blocked" from task_entry_details d where d."taskId" = t.id), false)`;
+    const resumed: string[] = [];
+    for (const r of rows) {
+      await prisma.$executeRaw`select task_timer_open(${r.id}::uuid, ${userId}::uuid, ${r.platformId}::uuid)`;
+      resumed.push(r.id);
+      emitTaskChange({ taskId: r.id, ownerId: userId, action: "status" });
+    }
+    return resumed;
+  } catch (e) {
+    console.error("[tasks] could not restart the tasks after a meeting:", e instanceof Error ? e.message : e);
     return [];
   }
 }

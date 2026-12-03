@@ -1,4 +1,4 @@
-// Task clocks pause when the owner joins a Team Huddle and stay paused until the person resumes them.
+// Task clocks pause when the owner joins a Team Huddle and start again by themselves when the meeting ends for the person.
 // Throwaway database + a test backend running the new code only:
 //   TEST_DATABASE_URL=postgresql://postgres:localtest@localhost:54329/dq_test TEST_API=http://localhost:5013/api node tests/task-meeting-pause.test.cjs
 const { Client } = require("pg");
@@ -73,24 +73,24 @@ const PW = "Pau@12345678", sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const second = await call("POST", `/meetings/${mid2}/respond`, A.tok, { response: "ACCEPTED" });
   ok("joining a second huddle while in the first is accepted and adds no pause rows", second.s === 200 && (await sessions(T1)).length === 1 && (await sessions(T2)).length === 1 && (await openCount(A)) === 0, second);
 
-  console.log("\n## 3. resume is manual, and not while still in a meeting");
+  console.log("\n## 3. the tasks start again by themselves when the meeting ends for the person, and not before");
   const early = await call("POST", `/tasks/${T1}/resume`, A.tok, {});
-  ok("resuming while still inside a huddle is refused", early.s === 409, early);
+  ok("resuming by hand while still inside a huddle is refused", early.s === 409, early);
   ok("nothing was started by the refused attempt", (await openCount(A)) === 0);
-  await call("POST", `/meetings/${mid}/leave`, A.tok, {}); await call("POST", `/meetings/${mid2}/leave`, A.tok, {});
+  await call("POST", `/meetings/${mid}/leave`, A.tok, {});
   await sleep(300);
-  ok("after leaving BOTH huddles the tasks are still paused (nothing resumed by itself)", (await openCount(A)) === 0);
+  ok("leaving ONE huddle while still in the other does not restart anything", (await openCount(A)) === 0);
+  await call("POST", `/meetings/${mid2}/leave`, A.tok, {});
+  await sleep(400);
+  ok("after leaving BOTH huddles both tasks run again by themselves (one open session each)", (await openCount(A)) === 2, await openCount(A));
   ok("both participations were recorded with a duration", (await q(`select count(*)::int n from meeting_participation where "userId"=$1 and "leftAt" is not null and "durationSeconds" is not null`, [A.id]))[0].n === 2);
-  ok("the timer still reads Paused for the Team Huddle after leaving", (await timerOf(A, T1))?.pausedReason === "HUDDLE");
-  const r1 = await call("POST", `/tasks/${T1}/resume`, A.tok, {});
-  ok("the person resumes task one: it is accepted", r1.s === 200 && r1.b.alreadyRunning === false, r1);
   const s1b = await sessions(T1);
-  ok("exactly ONE new open session; the earlier session is kept (time not reset)", s1b.length === 2 && s1b[0].endReason === "HUDDLE" && s1b[1].endedAt === null, s1b);
-  const r1b = await call("POST", `/tasks/${T1}/resume`, A.tok, {});
-  ok("a second click / tab does not make a second session", r1b.s === 200 && r1b.b.alreadyRunning === true && (await sessions(T1)).length === 2);
-  ok("task two stays paused until it is resumed on its own", (await sessions(T2)).every((s) => s.endedAt !== null) && (await openCount(A)) === 1);
+  ok("exactly ONE new open session per task; the earlier session is kept (time not reset)", s1b.length === 2 && s1b[0].endReason === "HUDDLE" && s1b[1].endedAt === null && (await sessions(T2)).length === 2, s1b);
   const t1c = await timerOf(A, T1);
-  ok("task one runs again and its earlier 40 minutes are still counted", t1c.running === true && t1c.activeSeconds > 2300, t1c);
+  ok("task one runs again, its earlier 40 minutes are still counted and the meeting time is not added", t1c.running === true && t1c.pausedReason === null && t1c.activeSeconds > 2300 && t1c.activeSeconds < 2700, t1c);
+  const r1b = await call("POST", `/tasks/${T1}/resume`, A.tok, {});
+  ok("pressing Resume now does not make a second session", r1b.s === 200 && r1b.b.alreadyRunning === true && (await sessions(T1)).length === 2);
+  ok("the To do, Done and Blocked tasks were never started by the meeting ending", JSON.stringify(await sessions(T3)) === JSON.stringify(before.T3) && JSON.stringify(await sessions(T4)) === JSON.stringify(before.T4) && JSON.stringify(await sessions(T5)) === JSON.stringify(before.T5));
   ok("resuming a To do task is refused", (await call("POST", `/tasks/${T3}/resume`, A.tok, {})).s === 409);
   ok("resuming a Blocked task is refused", (await call("POST", `/tasks/${T5}/resume`, A.tok, {})).s === 409);
   ok("resuming someone else's task answers not found", (await call("POST", `/tasks/${TB}/resume`, A.tok, {})).s === 404);
@@ -104,7 +104,8 @@ const PW = "Pau@12345678", sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const end = await call("POST", `/meetings/${mid3}/end`, M.tok, {});
   ok("the manager ends it for everyone", end.s === 200, end);
   ok("B's participation was closed by the manager", (await q(`select "endedBy" from meeting_participation where "meetingId"=$1 and "userId"=$2`, [mid3, B.id]))[0].endedBy === "MANAGER");
-  ok("B's task is STILL paused after the manager ended it (no automatic resume)", (await openCount(B)) === 0 && (await timerOf(B, TB))?.pausedReason === "HUDDLE");
+  ok("B's task runs again after the manager ended the huddle (new session, earlier one kept)", (await openCount(B)) === 1 && (await sessions(TB)).length === 2 && (await timerOf(B, TB))?.running === true);
+  ok("C (never joined) was not changed: still one open session", (await openCount(C)) === 1 && (await sessions(TC)).length === 1);
 
   console.log("\n## 5. My History and the numbers stay separate");
   const log = await call("GET", `/tracker/activity-log?from=${today}&to=${today}`, A.tok);

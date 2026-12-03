@@ -72,6 +72,9 @@ export type AttendanceDay = {
   earlyLogoutLabel: string | null; // "Early Logout – 4:00 PM"
   // true = this day is a Half Day ONLY because the first clock-in was after the half-day limit (10:15 AM). The hours do not matter for such a day.
   lateHalfDay: boolean;
+  // true = a day this person is scheduled to work: not a weekly off, not a company holiday (and inside employment). The Attendance Report uses it so an approved
+  // leave record sitting on a non-working day can never turn into an absence.
+  scheduledWorkingDay: boolean;
 };
 
 export type AttendanceTotals = {
@@ -535,6 +538,7 @@ export async function getMonthAttendanceBulk(
         isLate,
         lateByMinutes,
         holidayName: offHoliday?.name ?? null,
+        scheduledWorkingDay: isWorkingDay && !offHoliday && status !== "NOT_EMPLOYED" && status !== "HOLIDAY" && status !== "WEEK_OFF",
         leaveType: leave ? String(leave.leaveType) : null,
         leaveHalfDay: leave?.isHalfDay ? (leave.isFirstHalf ? "first half" : "second half") : null,
         autoClosed: daySessions.some((s) => s.autoClosed),

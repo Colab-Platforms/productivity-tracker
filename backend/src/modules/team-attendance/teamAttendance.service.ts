@@ -15,7 +15,7 @@ import { narrowIds, resolvePeople } from "../hr-filters/hrFilters.service.js";
 import { NO_FILTERS, type HrFilters } from "../hr-filters/hrFilters.logic.js";
 import { platformToday, parseIsoDay } from "../../lib/dates.js";
 import { visibleUserIds } from "../tracker/tracker.service.js";
-import { huddleBreakdowns, huddleSecondsByDay } from "../meetings/participation.service.js";
+import { huddleBreakdowns, huddleSecondsByDay, openHuddleStarts } from "../meetings/participation.service.js";
 import { projectsAndManagers } from "./peopleDetails.js";
 import { awayRows, isDiscussion, splitAwayTime } from "../tracker/activityClass.js";
 import { photoStamps } from "../photos/photos.service.js";
@@ -181,6 +181,8 @@ export async function getLiveBoard(viewerId: string, filters: HrFilters = NO_FIL
   // Team Huddle time (what people actually declared: join to leave) is part of "Meetings". Shown per person, only for the
   // people the viewer may see (managers, HR and Admin, each within their own reach). Durations only: join/leave clock times stay private.
   const huddle = await huddleBreakdowns(sessions as never, now);
+  // Who is in a Team Huddle RIGHT NOW (an open participation record: joined, not left). Invitations and schedules never count; the person's attendance and task state are not touched.
+  const inHuddle = await openHuddleStarts(ids, now);
 
   const stamps = await photoStamps(people.map((p) => p.id));
   const rows = people.map((p) => {
@@ -206,10 +208,12 @@ export async function getLiveBoard(viewerId: string, filters: HrFilters = NO_FIL
       const hb = huddle.get(p.id);
       meeting = hb ? hb.huddleSeconds + hb.otherSeconds : tt.meeting;
       startedAt = statusStartedAt(s as SessionWithParts, tt.openBreak, tt.openMeeting);
+      const huddleSince = inHuddle.get(p.id) ?? null;
       shiftSeconds = secondsBetween(s.loginAt, s.logoutAt ?? now);
       if (s.status === "COMPLETED") status = "CLOCKED_OUT";
       else if (tt.openBreak) status = BREAK_GROUP[tt.openBreak.breakType] === "TEA" ? "TEA" : BREAK_GROUP[tt.openBreak.breakType] === "LUNCH" ? "LUNCH" : BREAK_GROUP[tt.openBreak.breakType] === "BIO" ? "BIO" : "OTHER_BREAK";
       else if (tt.openMeeting || tt.openDiscussion) status = "MEETING";
+      else if (huddleSince) { status = "MEETING"; startedAt = huddleSince; } // in a Team Huddle: shown as In meeting until they leave or the manager ends it
       else status = "WORKING";
     }
 
@@ -568,8 +572,27 @@ export async function getAttendanceReport(
         status = "PRESENT";
         label = "Present";
       }
-      // "Absent" means eligible with no clock-in, so the filter finds the not-in-yet rows too (they are counted as absent in the totals).
-      if (q.status && status !== q.status && !(q.status === "ABSENT" && status === "NOT_CLOCKED_IN") && !(q.status === "HALF_DAY" && shortHours)) continue;
+      // APPROVED LEAVE DOES NOT HIDE ANYONE FROM THIS REPORT (owner's rule, 2 Dec 2026). On a day the person is scheduled to work:
+      //   * no clock-in = ABSENT (or "not clocked in yet" today), counted in the totals and the percentage, even with an approved leave;
+      //   * a clock-in = Present (they did work that day).
+      // The leave itself is never touched: it stays in Leave Management and is shown here separately (leaveType, absentOnLeave). Payroll, the calendar and the other
+      // screens keep their own leave-first rule; only this report and its exports follow this one.
+      let absentOnLeave = false;
+      if (d.scheduledWorkingDay && (status === "LEAVE" || d.leaveHalfDay !== null)) {
+        if (d.loginAt === null) {
+          absentOnLeave = true;
+          status = d.date === todayIso ? "NOT_CLOCKED_IN" : "ABSENT";
+          label = d.date === todayIso ? "Absent (not clocked in yet, approved leave)" : "Absent (approved leave)";
+          note = "Approved leave on record, but no clock-in: counted as absent. The leave stays recorded in Leave Management.";
+        } else if (status === "LEAVE") {
+          status = "PRESENT";
+          label = "Present";
+          note = "Clocked in on a day of approved leave: counted present.";
+        }
+      }
+      // "Absent" means eligible with no clock-in, so the filter finds the not-in-yet rows too (they are counted as absent in the totals). "Leave" finds the people whose
+      // absence is covered by an approved leave.
+      if (q.status && status !== q.status && !(q.status === "ABSENT" && status === "NOT_CLOCKED_IN") && !(q.status === "HALF_DAY" && shortHours) && !(q.status === "LEAVE" && absentOnLeave)) continue;
 
       // "Late Remark": the first check-in against the 09:45 / 10:15 arrival rule (the calendar's rule), in the person's company time. A view only:
       // the existing Status and Late columns above keep their own rules. Absent only after the day is over; today is "Not in yet".
@@ -597,7 +620,7 @@ export async function getAttendanceReport(
         diagnostic.push({
           employeeCode: who.code, name: who.name, joiningDate: who.joined, date: d.date, clockIn: d.loginAt ?? null, hasClockIn: d.loginAt !== null,
           status, statusLabel: label, countedInTotals: counted,
-          reason: counted ? (status === "NOT_CLOCKED_IN" ? "Eligible today, no clock-in yet: counted as absent" : status === "PRESENT" && shortHours ? "Clock-in and clock-out recorded: counted present (hours were under the engine's full-day mark)" : status === "ABSENT" ? "Eligible working day with no clock-in: absent" : null)
+          reason: counted ? (absentOnLeave ? "Approved leave on record but no clock-in: counted as absent (the leave stays recorded in Leave Management)" : status === "NOT_CLOCKED_IN" ? "Eligible today, no clock-in yet: counted as absent" : status === "PRESENT" && shortHours ? "Clock-in and clock-out recorded: counted present (hours were under the engine's full-day mark)" : status === "ABSENT" ? "Eligible working day with no clock-in: absent" : null)
             : status === "LEAVE" ? "Approved leave" : status === "HOLIDAY" ? "Holiday" : status === "WEEK_OFF" ? "Weekly off (not a working day for this person)" : status === "NOT_TRACKED" ? "Nobody in the company clocked in this day, so the tracker was not in use" : "Not counted",
         });
       }
@@ -639,6 +662,8 @@ export async function getAttendanceReport(
         status,
         statusLabel: label,
         leaveType: d.leaveType,
+        absentOnLeave, // true = absent with an approved leave on record (counted as absent; the leave is shown beside it)
+        leaveHalfDay: d.leaveHalfDay,
         holidayName: d.holidayName,
         lateMinutes: hasWork ? d.lateByMinutes : null,
         earlyDepartureMinutes: earlyMinutes,
@@ -674,7 +699,8 @@ export async function getAttendanceReport(
       // person-days that are NOT working days for the attendance figures, so the card can say why two people's working days differ
       // late days = first clock-in after 09:45 (Late or Half Day arrival). Shown beside Attendance %, which is NOT affected by it (hours decide a half day)
       lateDays: rows.filter((r) => r.arrival === "LATE" || r.arrival === "HALF_DAY").length,
-      leaveDays: rows.filter((r) => r.status === "LEAVE").length,
+      leaveDays: rows.filter((r) => r.status === "LEAVE").length, // leave on a day that is not a working day for the person
+      absentOnApprovedLeave: rows.filter((r) => r.absentOnLeave === true).length, // already inside `absent`: the absences an approved leave covers
       holidayDays: rows.filter((r) => r.status === "HOLIDAY").length,
       attendancePct: counted > 0 ? round2(((present + halfDay * 0.5) / counted) * 100) : null,
       totalWorkedHours: round1(totalWorked),

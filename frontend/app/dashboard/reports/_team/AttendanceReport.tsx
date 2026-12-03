@@ -21,7 +21,7 @@ type Row = {
   shiftName: string | null; shiftStart: string | null; shiftEnd: string | null;
   loginAt: string | null; logoutAt: string | null; workedHours: number | null; productiveHours: number | null; breakHours: number | null; breakRecordedHours?: number | null; breakCorrected?: boolean; washroomHours?: number | null; breakBudgetSeconds: number;
   stillWorking: boolean; autoClosed: boolean; note: string | null;
-  status: string; statusLabel: string; leaveType: string | null; holidayName: string | null;
+  status: string; statusLabel: string; leaveType: string | null; absentOnLeave?: boolean; leaveHalfDay?: string | null; holidayName: string | null;
   lateMinutes: number | null; earlyDepartureMinutes: number | null; tasksCompleted: number;
   tasksPlanned: number | null; tasksApproved: number | null; // null = no tasks that day (exported blank)
   // Late Remark: the first check-in against the 09:45 / 10:15 arrival rule, the late duration, and the reason the person gave
@@ -32,7 +32,7 @@ type Row = {
 type Report = {
   generatedAt: string; timezone: string; today: string; from: string; to: string;
   options: { people: { id: string; name: string; code: string | null }[]; teams: { id: string; name: string }[]; shifts: string[] };
-  kpis: { employees: number; present: number; halfDay: number; absent: number; notYet: number; workingDays: number; shortHoursDays?: number; lateDays?: number; leaveDays?: number; holidayDays?: number; attendancePct: number | null; totalWorkedHours: number; avgWorkedHours: number | null };
+  kpis: { employees: number; present: number; halfDay: number; absent: number; notYet: number; workingDays: number; shortHoursDays?: number; lateDays?: number; leaveDays?: number; absentOnApprovedLeave?: number; holidayDays?: number; attendancePct: number | null; totalWorkedHours: number; avgWorkedHours: number | null };
   rows: Row[];
   scope?: { orgTotal: number; filteredTotal: number };
 };
@@ -53,12 +53,24 @@ const titleCase = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 const select = "w-full rounded-xl border border-indigo-100 bg-white px-3 py-2.5 text-sm text-slate-700";
 const th = "px-4 py-3 text-left text-xs font-medium text-slate-500 whitespace-nowrap";
 
+// What an approved leave means for this row, in plain words. Empty when there is no leave record. The status itself follows the report's rule (no clock-in on a
+// working day = absent, even with an approved leave); the leave is shown here so HR can see the absence is covered.
+function approvedLeaveText(r: Row): string {
+  if (!r.leaveType && !r.absentOnLeave) return "";
+  const kind = r.leaveType ? `${r.leaveType.charAt(0)}${r.leaveType.slice(1).toLowerCase()} leave` : "Leave";
+  const half = r.leaveHalfDay ? ` (${r.leaveHalfDay})` : "";
+  if (r.absentOnLeave) return `${kind}${half} approved: no clock-in, counted absent`;
+  if (r.status === "LEAVE") return `${kind}${half} approved (not a working day)`;
+  return `${kind}${half} approved: clocked in, counted ${r.status === "PRESENT" ? "present" : "as shown"}`;
+}
+
 // One line of plain words for the Remarks column, built only from what was actually recorded.
 function remarks(r: Row): string {
   const out: string[] = [];
   if (r.stillWorking) out.push("Still working");
   if (r.autoClosed) out.push("Auto clocked out");
   if (r.status === "LEAVE") out.push(r.leaveType ? `${r.leaveType.toLowerCase()} leave` : "On leave");
+  else if (r.absentOnLeave) out.push(approvedLeaveText(r));
   if (r.status === "HOLIDAY" && r.holidayName) out.push(r.holidayName);
   // 2nd/4th Saturday: the scheduled early-logout day (a shorter working day, not a week-off). The day's note already says it when hours were short.
   if (r.earlyLogoutDay && r.earlyLogoutLabel && !(r.note ?? "").includes(r.earlyLogoutLabel)) out.push(r.earlyLogoutLabel);
@@ -173,13 +185,13 @@ export default function AttendanceReport({ filters, ready = true, onScope, self 
 
   // One table for both downloads, so the CSV and the Excel file always agree. The task columns run Planned,
   // Approved, Pending, then "Tasks completed", then Remarks; Pending Tasks = planned - completed (a live formula in the Excel file).
-  const EXPORT_HEADER = ["Employee ID", "Employee", "Team", "Date", "Shift", "Check-in", "Check-out", "Working", "Productive", "Break", "Washroom", "Over Break Time", "Status", "Late arrival", "Early departure", "Late Remark", "Total Tasks Planned Today", "Tasks Approved Today", "Pending Tasks", "Tasks completed", "Remarks"];
+  const EXPORT_HEADER = ["Employee ID", "Employee", "Team", "Date", "Shift", "Check-in", "Check-out", "Working", "Productive", "Break", "Washroom", "Over Break Time", "Status", "Approved leave", "Late arrival", "Early departure", "Late Remark", "Total Tasks Planned Today", "Tasks Approved Today", "Pending Tasks", "Tasks completed", "Remarks"];
   function exportRows(): Cell[][] {
     return rows.map((r) => [
       r.employeeCode, r.name, r.teamName, r.date, r.shiftName ? `${r.shiftName}${r.shiftStart && r.shiftEnd ? ` (${r.shiftStart}-${r.shiftEnd})` : ""}` : "Not assigned",
       clockTime(r.loginAt, tz), r.stillWorking ? "Working" : clockTime(r.logoutAt, tz), hmFromHours(r.workedHours), hmFromHours(r.productiveHours), hmFromHours(r.breakHours), hmFromHours(r.washroomHours ?? null),
       r.breakHours !== null && r.breakHours * 3600 > r.breakBudgetSeconds ? hmFromHours(r.breakHours - r.breakBudgetSeconds / 3600) : "",
-      r.statusLabel, hmFromMinutes(r.lateMinutes), hmFromMinutes(r.earlyDepartureMinutes), lateRemarkText(r, tz),
+      r.statusLabel, approvedLeaveText(r), hmFromMinutes(r.lateMinutes), hmFromMinutes(r.earlyDepartureMinutes), lateRemarkText(r, tz),
       r.tasksPlanned, r.tasksApproved, r.tasksPlanned === null ? null : r.tasksPlanned - r.tasksCompleted, r.tasksCompleted, remarks(r),
     ]);
   }
@@ -210,7 +222,7 @@ export default function AttendanceReport({ filters, ready = true, onScope, self 
       { header: "Check-in", kind: "time", width: 11 }, { header: "Check-out", kind: "time", width: 11 },
       { header: "Working", kind: "duration", width: 11 }, { header: "Productive", kind: "duration", width: 11 }, { header: "Break", kind: "duration", width: 10 }, { header: "Washroom", kind: "duration", width: 11 },
       { header: "Over Break Time", kind: "duration", width: 14 }, { header: "Team Huddle", kind: "duration", width: 12, note: "Time actually declared in a Team Huddle that day (join to leave). It is part of productive time, not extra." },
-      { header: "Status", width: 18 }, { header: "Late arrival", kind: "duration", width: 12 }, { header: "Early departure", kind: "duration", width: 14 }, { header: "Late Remark", width: 46, wrap: true },
+      { header: "Status", width: 18 }, { header: "Approved leave", width: 34, wrap: true, note: "Shown apart from the status: an approved leave does not hide a person from this report. No clock-in on a working day is Absent even with an approved leave; the leave stays recorded in Leave Management." }, { header: "Late arrival", kind: "duration", width: 12 }, { header: "Early departure", kind: "duration", width: 14 }, { header: "Late Remark", width: 46, wrap: true },
       { header: "Total Tasks Planned Today", kind: "int", width: 15, accent: true, note: planNote },
       { header: "Tasks Approved Today", kind: "int", width: 15, accent: true, note: "Tasks a team lead or manager approved for that day. Blank = no tasks." },
       {
@@ -230,7 +242,7 @@ export default function AttendanceReport({ filters, ready = true, onScope, self 
       secs(r.workedHours), secs(r.productiveHours), secs(r.breakHours), secs(r.washroomHours ?? null),
       r.breakHours !== null && r.breakHours * 3600 > r.breakBudgetSeconds ? Math.round(r.breakHours * 3600 - r.breakBudgetSeconds) : null,
       secs(r.huddleHours),
-      r.statusLabel, r.lateMinutes && r.lateMinutes > 0 ? r.lateMinutes * 60 : null, r.earlyDepartureMinutes && r.earlyDepartureMinutes > 0 ? r.earlyDepartureMinutes * 60 : null, lateRemarkText(r, tz),
+      r.statusLabel, approvedLeaveText(r) || null, r.lateMinutes && r.lateMinutes > 0 ? r.lateMinutes * 60 : null, r.earlyDepartureMinutes && r.earlyDepartureMinutes > 0 ? r.earlyDepartureMinutes * 60 : null, lateRemarkText(r, tz),
       r.tasksPlanned, r.tasksApproved, null, r.tasksCompleted, remarks(r),
     ]);
     const kp = report.kpis;
@@ -245,7 +257,7 @@ export default function AttendanceReport({ filters, ready = true, onScope, self 
         ["Late remark", applied.arrival ? ARRIVAL_FILTERS.find(([v]) => v === applied.arrival)?.[1] ?? applied.arrival : "All"],
       ],
       exportedAt: new Date(), exportedBy: me ? `${me.firstName} ${me.lastName}`.trim() : null, timezone: tz,
-      totals: [["Employees", kp.employees], ["Present days", kp.present], ["Half days", kp.halfDay], ["Absent days", kp.absent], ["Attendance %", kp.attendancePct === null ? "n/a" : kp.attendancePct], ["Late days (first clock-in after 09:45)", kp.lateDays ?? 0], ["Total worked hours", kp.totalWorkedHours]],
+      totals: [["Employees", kp.employees], ["Present days", kp.present], ["Half days", kp.halfDay], ["Absent days", kp.absent], ["Absent days covered by an approved leave (included above)", kp.absentOnApprovedLeave ?? 0], ["Attendance %", kp.attendancePct === null ? "n/a" : kp.attendancePct], ["Late days (first clock-in after 09:45)", kp.lateDays ?? 0], ["Total worked hours", kp.totalWorkedHours]],
     });
   }
 
@@ -340,11 +352,11 @@ export default function AttendanceReport({ filters, ready = true, onScope, self 
 
         {/* KPI cards */}
         <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 ${loading ? "opacity-60" : ""}`}>
-          <Kpi tone="blue" label="Employees" value={k ? String(k.employees) : "—"} sub={report ? (singleDay ? report.from : `${dayLabel(report.from)} – ${dayLabel(report.to)}`) : " "}
+          <Kpi tone="blue" label="Employees" value={k ? String(k.employees) : "—"} sub={report ? `${singleDay ? report.from : `${dayLabel(report.from)} – ${dayLabel(report.to)}`}${singleDay && (k?.holidayDays ?? 0) > 0 ? " · holiday (not counted below)" : ""}` : " "}
             icon={<Icon><circle cx="9" cy="8" r="3" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M17 11a3 3 0 100-6M21 20c0-2.5-1.5-4.6-3.7-5.5" /></Icon>} />
           <Kpi tone="green" label="Present" value={k ? String(k.present) : "—"} sub={k && k.halfDay > 0 ? `${unit} · plus ${k.halfDay} half ${k.halfDay === 1 ? "day" : "days"}` : unit}
             icon={<Icon><circle cx="9" cy="8" r="3" /><path d="M3 20c0-3.3 2.7-6 6-6M16 17l2 2 4-4" /></Icon>} />
-          <Kpi tone="red" label="Absent" value={k ? String(k.absent) : "—"} sub={k && k.notYet > 0 ? `${unit} · ${k.notYet} not clocked in yet` : k && k.workingDays > 0 ? `${unit} · no clock-in on a working day` : unit}
+          <Kpi tone="red" label="Absent" value={k ? String(k.absent) : "—"} sub={k ? [unit, k.notYet > 0 ? `${k.notYet} not clocked in yet` : k.workingDays > 0 ? "no clock-in on a working day" : "", (k.absentOnApprovedLeave ?? 0) > 0 ? `${k.absentOnApprovedLeave} with an approved leave` : ""].filter(Boolean).join(" · ") : unit}
             icon={<Icon><circle cx="9" cy="8" r="3" /><path d="M3 20c0-3.3 2.7-6 6-6M16 14l5 5M21 14l-5 5" /></Icon>} />
           <Kpi tone="purple" label="Attendance %" value={k?.attendancePct == null ? "—" : `${k.attendancePct}%`}
             sub={k ? (k.workingDays > 0 ? `${Math.round((k.present + k.halfDay * 0.5) * 100) / 100} of ${k.workingDays} working ${unit} ${k.halfDay > 0 ? "(a half-day leave counts 0.5)" : "(present = clock-in and clock-out)"}${k.lateDays !== undefined ? ` · ${k.lateDays} late ${k.lateDays === 1 ? "day" : "days"}` : ""}` : "no working days counted yet") : " "}
@@ -353,15 +365,15 @@ export default function AttendanceReport({ filters, ready = true, onScope, self 
 
         {k && (
           <p className="text-sm text-slate-600">
-            <b className="font-semibold text-slate-900">{k.halfDay}</b> half day · <b className="font-semibold text-slate-900" title="Days with a clock-in and clock-out but under the full-day hours. They are counted as Present here; payroll still follows the hours rule.">{k.shortHoursDays ?? 0}</b> short-hours {(k.shortHoursDays ?? 0) === 1 ? "day" : "days"} (counted present) · <b className="font-semibold text-slate-900" title="First clock-in after 09:45. Late arrival does not change Attendance %: only the hours worked decide a half day.">{k.lateDays ?? 0}</b> late {(k.lateDays ?? 0) === 1 ? "day" : "days"} · <b className="font-semibold text-slate-900">{k.notYet}</b> of the absent have not clocked in yet today{(k.leaveDays ?? 0) > 0 || (k.holidayDays ?? 0) > 0 ? <> · <span title="Approved leave and holidays are not working days, so they are left out of Present, Absent, Working days and Attendance %">not counted as working days: {k.leaveDays ? `${k.leaveDays} approved leave` : ""}{k.leaveDays && k.holidayDays ? ", " : ""}{k.holidayDays ? `${k.holidayDays} holiday` : ""}</span></> : null} · total{" "}
+            <b className="font-semibold text-slate-900">{k.halfDay}</b> half day · <b className="font-semibold text-slate-900" title="Days with a clock-in and clock-out but under the full-day hours. They are counted as Present here; payroll still follows the hours rule.">{k.shortHoursDays ?? 0}</b> short-hours {(k.shortHoursDays ?? 0) === 1 ? "day" : "days"} (counted present) · <b className="font-semibold text-slate-900" title="First clock-in after 09:45. Late arrival does not change Attendance %: only the hours worked decide a half day.">{k.lateDays ?? 0}</b> late {(k.lateDays ?? 0) === 1 ? "day" : "days"} · <b className="font-semibold text-slate-900">{k.notYet}</b> of the absent have not clocked in yet today{(k.absentOnApprovedLeave ?? 0) > 0 ? <> · <span title="An approved leave does not hide anyone from this report: no clock-in on a working day is Absent. The leave stays recorded in Leave Management and is shown in the Approved leave column."><b className="font-semibold text-slate-900">{k.absentOnApprovedLeave}</b> of the absent {k.absentOnApprovedLeave === 1 ? "has" : "have"} an approved leave (kept in Leave Management)</span></> : null}{(k.holidayDays ?? 0) > 0 || (k.leaveDays ?? 0) > 0 ? <> · <span title="Holidays and weekly offs are not working days, so they are left out of Present, Absent, Working days and Attendance %">not counted as working days: {k.leaveDays ? `${k.leaveDays} leave on a day off` : ""}{k.leaveDays && k.holidayDays ? ", " : ""}{k.holidayDays ? `${k.holidayDays} holiday` : ""}</span></> : null} · total{" "}
             <b className="font-semibold text-slate-900">{hmFromHours(k.totalWorkedHours)}</b> worked · average{" "}
             <b className="font-semibold text-slate-900">{hmFromHours(k.avgWorkedHours)}</b> per day worked
           </p>
         )}
 
         <p className="text-xs leading-relaxed text-slate-500">
-          For finished days: present = a full day worked, half day = under the full-day hours, absent = no clock-in (or too few hours) on a working day; leave, holidays and week-offs are not counted. Attendance % = (present + half days × 0.5) ÷ everyone expected to work. Today shows people still working as
-          Present, and anyone who has not clocked in yet as &ldquo;Absent (not clocked in yet)&rdquo;: they count as absent until they clock in. Days before a person joined or before attendance tracking began are left out.
+          For finished days: present = a full day worked, half day = under the full-day hours, absent = no clock-in (or too few hours) on a working day; holidays and week-offs are not counted. Attendance % = (present + half days × 0.5) ÷ everyone expected to work. Today shows people still working as
+          Present, and anyone who has not clocked in yet as &ldquo;Absent (not clocked in yet)&rdquo;: they count as absent until they clock in. An approved leave does not hide anyone from this report: a person with no clock-in on a working day is absent even if they have an approved leave. The leave stays recorded in Leave Management and is shown beside them in the Approved leave column. Holidays and weekly offs are not working days, so nobody is absent on them. Days before a person joined or before attendance tracking began are left out.
         </p>
 
         {/* table */}

@@ -1,4 +1,4 @@
-import { pauseRunningTasks } from "../tasks/tasks.meetingPause.js";
+import { pauseRunningTasks, resumePausedTasks } from "../tasks/tasks.meetingPause.js";
 import { prisma } from "../../lib/prisma.js";
 import { localDayOf, parseIsoDay, platformToday, zonedToUtc } from "../../lib/dates.js";
 import { visibleUserIds } from "../tracker/tracker.service.js";
@@ -7,7 +7,7 @@ import { awayRows, splitAwayTime } from "../tracker/activityClass.js";
 import { auditNote } from "../../lib/auditContext.js";
 import { notifyUsers } from "../../lib/notify.js";
 import { accessFor, scopeWhere } from "../../lib/companyAccess.js";
-import { emitMeetingChange } from "../../lib/realtime.js";
+import { emitMeetingChange, emitTaskChange } from "../../lib/realtime.js";
 import { isSupervisor, monitoringWhere } from "../../lib/supervisor.js";
 import * as L from "./participation.logic.js";
 
@@ -131,16 +131,19 @@ export async function extrasFor(items: Item[], viewerId: string, now: Date) {
   const tracked = partReady ? await prisma.meetingTracking.findMany({ where: { meetingId: { in: ids } }, select: { meetingId: true, lateAfterMinutes: true } }) : [];
   const trackedIds = tracked.map((t) => t.meetingId);
   const trackedSet = new Set(trackedIds);
-  const [invites, responses, mine, joined] = await Promise.all([
+  const [invites, responses, mine, joined, stillOpen] = await Promise.all([
     prisma.meetingAttendee.findMany({ where: { meetingId: { in: ids }, userId: viewerId }, select: { meetingId: true } }),
     respReady ? prisma.meetingResponse.findMany({ where: { meetingId: { in: ids }, userId: viewerId }, select: { meetingId: true, response: true } }) : Promise.resolve([]),
     trackedIds.length ? prisma.meetingParticipation.findMany({ where: { meetingId: { in: trackedIds }, userId: viewerId } }) : Promise.resolve([]),
     trackedIds.length ? prisma.meetingParticipation.groupBy({ by: ["meetingId"], where: { meetingId: { in: trackedIds } }, _count: { _all: true } }) : Promise.resolve([]),
+    // people still marked "in the meeting" (no leave time yet): while any exist, the organizer can still end the huddle for everyone, even after the scheduled end
+    trackedIds.length ? prisma.meetingParticipation.groupBy({ by: ["meetingId"], where: { meetingId: { in: trackedIds }, leftAt: null }, _count: { _all: true } }) : Promise.resolve([]),
   ]);
   const invitedTo = new Set(invites.map((a) => a.meetingId));
   const answerOf = new Map(responses.map((r) => [r.meetingId, r.response as "ACCEPTED" | "DECLINED"]));
   const mineBy = new Map(mine.map((p) => [p.meetingId, p]));
   const joinedBy = new Map(joined.map((j) => [j.meetingId, j._count._all]));
+  const openBy = new Map(stillOpen.map((j) => [j.meetingId, j._count._all]));
 
   // Everyone INVITED (not the organizer) gets their answer, their status and whether they may still answer: for every meeting, tracked or not.
   for (const id of invitedTo) {
@@ -183,6 +186,9 @@ export async function extrasFor(items: Item[], viewerId: string, now: Date) {
         : { state: "NOT_JOINED" as const },
       // Joining needs an accepted invitation (the organizer needs none).
       canJoin: !p && it.status === "SCHEDULED" && w.open && accepted,
+      // "End Huddle for everyone" (organizer only): while the meeting is running, AND after its scheduled end for as long as anyone is still marked in it. The end action
+      // itself has always accepted that case; this flag used to switch the button off at the scheduled end, so it vanished with people still in the room.
+      canEnd: it.isOrganizer && it.status === "SCHEDULED" && it.startsAt.getTime() <= now.getTime() && (it.endsAt.getTime() >= now.getTime() || (openBy.get(t.meetingId) ?? 0) > 0),
       // How many INVITED people joined: the organizer's own record is not one of them.
       joinedCount: it.isOrganizer ? Math.max(0, (joinedBy.get(t.meetingId) ?? 0) - (p ? 1 : 0)) : undefined,
     });
@@ -240,6 +246,7 @@ export async function join(userId: string, meetingId: string) {
   }
   auditNote({ recordType: "Meeting", recordId: meetingId, summary: `Declared joining "${m.title}"`, after: { joinedAt: now } });
   await pauseRunningTasks(userId, now, "HUDDLE"); // the task clock stops at the join and stays stopped until the person resumes
+  nudgeBoards([userId]); // the attendance board shows "In meeting" at once
   emitMeetingChange([userId, m.organizerId], meetingId);
   return { ok: true, joinedAt: now, late: L.isLate(now, m.startsAt, t.lateAfterMinutes) };
 }
@@ -279,6 +286,7 @@ export async function respond(userId: string, meetingId: string, response: unkno
       await prisma.meetingParticipation.create({ data: { meetingId, platformId: v.platformId, userId, joinedAt: now, source: "SELF" } });
       joinedAt = now;
       await pauseRunningTasks(userId, now, "HUDDLE");
+      nudgeBoards([userId]);
       auditNote({ recordType: "Meeting", recordId: meetingId, summary: `Accepted and joined "${m.title}"`, before: before ? { response: before.response } : { response: null }, after: { response, joinedAt: now } });
     } catch (e) {
       if (!isUnique(e)) throw e;
@@ -319,8 +327,33 @@ export async function leave(userId: string, meetingId: string) {
   });
   if (res.count === 0) throw new Error("ALREADY_ENDED");
   auditNote({ recordType: "Meeting", recordId: meetingId, summary: `Declared leaving "${m?.title ?? "a meeting"}"`, after: { leftAt: now } });
+  await resumePausedTasks(userId); // the meeting is over for this person: the tasks it stopped run again
+  nudgeBoards([userId]); // the board goes back to the person's real activity
   if (m) emitMeetingChange([userId, m.organizerId], meetingId);
   return { ok: true, leftAt: now, durationSeconds: L.durationSeconds(p.joinedAt, now) };
+}
+
+/**
+ * Who is IN a Team Huddle right now: the people with a participation record that has a join time and no leave time (the organizer too, when he marked himself in).
+ * This is the source of truth for the "In meeting" status on the attendance board. An invitation or a scheduled time never counts. A record older than 12 hours is a forgotten
+ * button and is not shown as "in a meeting". Returns the join time of the latest open record per person. Never throws; empty before the tables exist.
+ */
+export async function openHuddleStarts(userIds: string[], now: Date): Promise<Map<string, Date>> {
+  const out = new Map<string, Date>();
+  if (userIds.length === 0 || !(await participationReady())) return out;
+  try {
+    const rows = await prisma.meetingParticipation.findMany({
+      where: { userId: { in: userIds }, leftAt: null, joinedAt: { gte: new Date(now.getTime() - 12 * 3600_000), lte: now } },
+      select: { userId: true, joinedAt: true },
+    });
+    for (const r of rows) { const cur = out.get(r.userId); if (!cur || r.joinedAt > cur) out.set(r.userId, r.joinedAt); }
+  } catch { /* nothing to show */ }
+  return out;
+}
+
+/** Tell the people's dashboards to re-read the attendance board: the same private-room signal a clock-in or a break sends (it reaches the person and the managers, HR and Admin who may see them). */
+function nudgeBoards(userIds: string[]): void {
+  for (const id of new Set(userIds)) emitTaskChange({ taskId: "huddle", ownerId: id, action: "status" });
 }
 
 /** True when someone is still marked "in the meeting" (false before the participation tables exist). */
@@ -351,6 +384,8 @@ export async function endAllOpen(meetingId: string, organizerId: string, at: Dat
     });
     if (res.count === 1) closed.push(p.userId);
   }
+  for (const u of closed) await resumePausedTasks(u);
+  nudgeBoards(closed);
   return closed;
 }
 
@@ -373,6 +408,8 @@ export async function closeOpenAtMeetingEnd(meetingId: string, organizerId: stri
       if (r.count > 0) closed.push(p.userId);
     }
   });
+  for (const u of closed) await resumePausedTasks(u);
+  nudgeBoards(closed);
   if (closed.length > 0) emitMeetingChange([organizerId, ...closed], meetingId);
   return closed.length;
 }
@@ -859,7 +896,13 @@ export async function openMeetingIds(userId: string): Promise<string[]> {
     where: { userId, leftAt: null, joinedAt: { gte: new Date(Date.now() - 2 * 86_400_000) } },
     select: { meetingId: true },
   });
-  return rows.map((r) => r.meetingId);
+  // The ORGANIZER also keeps his own huddles in the list while anyone is still marked in them, whether or not he joined himself: the card must stay so he can still press
+  // "End Huddle for everyone" after the scheduled end.
+  const organized = await prisma.meeting.findMany({ where: { organizerId: userId, status: "SCHEDULED", startsAt: { gte: new Date(Date.now() - 2 * 86_400_000) } }, select: { id: true } });
+  const othersIn = organized.length
+    ? await prisma.meetingParticipation.findMany({ where: { meetingId: { in: organized.map((m) => m.id) }, leftAt: null }, select: { meetingId: true } })
+    : [];
+  return [...new Set([...rows.map((r) => r.meetingId), ...othersIn.map((r) => r.meetingId)])];
 }
 
 /** Huddles the manager ended for everyone in the last 30 minutes while this person was in them: kept in the person's list so their screen can say so (also after a reconnect). */

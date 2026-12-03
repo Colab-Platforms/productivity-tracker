@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { apiGet, apiPost } from "@/lib/api";
+import { useRealtime } from "@/lib/realtime";
 import Avatar from "../_photos/Avatar";
 import Link from "next/link";
 import { clock, clockTime } from "../reports/_team/format";
@@ -133,6 +134,9 @@ export default function AttendancePage() {
       setLiveError((e as Error).message);
     }
   }, [ready, query]);
+
+  // A clock-in, a break, or joining / leaving a Team Huddle changes someone's activity: re-read the board at once instead of waiting for the 15-second refresh.
+  useRealtime(["tasks:changed"], () => void loadLive());
 
   useEffect(() => {
     const first = setTimeout(loadLive, 0);
