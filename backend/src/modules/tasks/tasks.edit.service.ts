@@ -95,7 +95,6 @@ async function parseProposed(owner: { id: string; platformId: string; timezone: 
   let lateAllowedDays = 0;
   let newDate: Date | null = null;
   if (body.date !== undefined && String(body.date) !== before.date) {
-    if (opts.correction) throw new Error("CORRECTION_FIELD_NOT_ALLOWED");
     newDate = parseIsoDay(body.date);
     const today = platformToday(owner.timezone);
     if (newDate.getTime() > today.getTime()) throw new Error("DATE_IN_FUTURE");
@@ -104,7 +103,8 @@ async function parseProposed(owner: { id: string; platformId: string; timezone: 
       // Moving a task to an earlier day follows the backdated-task policy: inside the window freely, outside it with a written reason, never past the limit.
       if (!(await lateReady())) throw new Error("FEATURES_NOT_READY");
       lateAllowedDays = await allowedDaysFor(owner.platformId);
-      late = checkBackdate({ forDate: newDate, today, allowedDays: lateAllowedDays, reason: body.lateReason });
+      // For a correction the written reason is the correction's own reason (it is required anyway); for a direct edit it is the separate late reason.
+      late = checkBackdate({ forDate: newDate, today, allowedDays: lateAllowedDays, reason: body.lateReason !== undefined ? body.lateReason : opts.correction ? body.reason : undefined });
     }
   }
 
@@ -313,6 +313,7 @@ export async function decideCorrection(actorId: string, taskId: string, body: { 
     else if (k === "blockedReason") body2.blockedNote = v;
     else body2[k] = v;
   }
+  body2.reason = req.reason; // a date moved outside the late window is judged with the correction's own reason, exactly as when it was asked for
   if (req.changed.includes("progress") === false && before.progress === "BLOCKED") body2.blockedNote = before.blockedReason;
 
   const decisionBase = { v: 1 as const, requestId, changed: req.changed, approvalBefore: String(task.approvalStatus), approvalAfter: String(task.approvalStatus) };
@@ -339,7 +340,7 @@ export async function decideCorrection(actorId: string, taskId: string, body: { 
     if (!again || again.state !== "PENDING") throw new Error("CORRECTION_ALREADY_DECIDED"); // two managers, or a double click: only one decision is recorded
     const cur = await tx.dailyTask.findUnique({ where: { id: taskId }, select: { updatedAt: true, status: true } });
     if (!cur) throw new Error("NOT_FOUND");
-    const { data, st } = await applySnapshot(tx, { id: taskId, platformId: task.platformId, status: cur.status }, parsed.next, { resubmit: false, newDate: null });
+    const { data, st } = await applySnapshot(tx, { id: taskId, platformId: task.platformId, status: cur.status }, parsed.next, { resubmit: false, newDate: parsed.newDate });
     // The approval stays exactly as it was (who approved and when is preserved); only the task's own details change.
     const claim = await tx.dailyTask.updateMany({ where: { id: taskId, approvalStatus: "APPROVED" as never, updatedAt: cur.updatedAt }, data: data as never });
     if (claim.count !== 1) throw new Error("EDITED_ELSEWHERE");
@@ -354,6 +355,18 @@ export async function decideCorrection(actorId: string, taskId: string, body: { 
       if (r) {
         ratingCopy = { rating: r.rating, comment: r.comment ?? null, ratedBy: r.ratedById ?? null, ratedAt: r.ratedAt.toISOString() };
         await tx.taskRating.delete({ where: { taskId } });
+      }
+    }
+    if (parsed.newDate && (await lateReady())) {
+      // the late-submission record follows the new date (a date moved inside or outside the window is marked; back to today clears it)
+      if (parsed.late) {
+        await tx.taskLateDetail.upsert({
+          where: { taskId },
+          update: { lateByDays: parsed.late.lateByDays, outsideWindow: parsed.late.outsideWindow, allowedDays: parsed.lateAllowedDays, reason: parsed.late.reason },
+          create: { platformId: task.platformId, taskId, userId: task.userId, lateByDays: parsed.late.lateByDays, outsideWindow: parsed.late.outsideWindow, allowedDays: parsed.lateAllowedDays, reason: parsed.late.reason },
+        });
+      } else {
+        await tx.taskLateDetail.deleteMany({ where: { taskId } });
       }
     }
     await writeChange(tx, {

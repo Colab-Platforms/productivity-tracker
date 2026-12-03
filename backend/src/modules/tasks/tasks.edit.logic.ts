@@ -61,7 +61,7 @@ export const FIELD_LABEL: Record<Field, string> = {
 /** The fields an employee may change while the task is pending or sent back. */
 export const DIRECT_FIELDS: Field[] = ["title", "description", "projectId", "managerId", "date", "hoursSpent", "priority", "progress", "blockedReason"];
 /** The fields a correction request may change on an approved or rated task (never the date or the approving manager: owner's choice). */
-export const CORRECTION_FIELDS: Field[] = ["title", "description", "projectId", "hoursSpent", "priority", "progress", "blockedReason"];
+export const CORRECTION_FIELDS: Field[] = ["title", "description", "projectId", "date", "hoursSpent", "priority", "progress", "blockedReason"]; // the date too (owner, 3 Dec 2026); the approving manager still cannot be changed
 
 /** Pending or sent back (and not rated) = the employee edits it directly. Approved or rated = only through a correction request. */
 export function editRoute(approvalStatus: string, rated: boolean): "DIRECT" | "CORRECTION" {

@@ -174,7 +174,8 @@ const isoDay = (offset) => new Date(Date.now() + 330 * 60000 + offset * 86400000
     const approvedBefore = (await q(`select "approvedById", "approvedAt"::text at from daily_tasks where id=$1`, [ap0.id]))[0];
     const corr = (extra = {}) => call("POST", `/tasks/${ap0.id}/correction`, E1.tok, { title: "TED approved (corrected)", hoursSpent: 4, reason: "typo in the title", ...extra });
     ok("a correction with no reason is refused (400)", (await corr({ reason: "" })).s === 400);
-    ok("a correction that changes the date is refused (400)", (await corr({ date: isoDay(-1) })).s === 400);
+    ok("a correction that moves the date into the FUTURE is refused (400)", (await corr({ date: isoDay(1) })).s === 400);
+    ok("a correction that moves the date past the 14-day limit is refused (400)", (await corr({ date: isoDay(-30) })).s === 400);
     ok("a correction that changes the manager is refused (400)", (await corr({ taggedManagerId: M2.id })).s === 400);
     ok("a correction that changes nothing is refused (400)", (await call("POST", `/tasks/${ap0.id}/correction`, E1.tok, { title: "TED approved", reason: "nothing really" })).s === 400);
     const [c1r, c2r] = await Promise.all([corr(), corr()]);
@@ -204,6 +205,42 @@ const isoDay = (offset) => new Date(Date.now() + 330 * 60000 + offset * 86400000
     ok("the original approval (who and when) is preserved", after.ap === "APPROVED" && after.approvedById === approvedBefore.approvedById && after.at === approvedBefore.at, after);
     ok("a decision cannot be repeated (409)", (await call("POST", `/tasks/review/${ap0.id}/correction`, M1.tok, { requestId: pc.requestId, approve: true })).s === 409);
     ok("the employee was told the outcome", (await notes(E1, "TASK_CORRECTION_DECIDED")) === 1);
+
+    console.log("\n## 6b. The task DATE can be changed by a correction, only with the manager's approval");
+    {
+      const dt = await send(E1, "TED date correction");
+      await approve(M1, dt.id);
+      await call("PATCH", `/tasks/${dt.id}`, E1.tok, { progress: "COMPLETED" }); // only a finished task can be rated
+      const rt = await call("POST", `/tasks/review/${dt.id}/rating`, M1.tok, { rating: 4, comment: "fine" });
+      const orig = (await q(`select date::text d from daily_tasks where id=$1`, [dt.id]))[0].d;
+      const ask = (extra) => call("POST", `/tasks/${dt.id}/correction`, E1.tok, { reason: "I entered the wrong day", ...extra });
+      const r1 = await ask({ date: isoDay(-2) });
+      ok("asking to move the date two days back is accepted as a request", r1.s === 200, r1);
+      ok("nothing changed yet: the date is still the original until the manager approves", (await q(`select date::text d from daily_tasks where id=$1`, [dt.id]))[0].d === orig);
+      const pc2 = ((await call("GET", "/tasks/corrections/pending", M1.tok)).b.corrections ?? []).find((c) => c.taskId === dt.id);
+      ok("the manager sees the date change in the request (before and after)", !!pc2 && pc2.changed.includes("Task date") && pc2.before.date === orig && pc2.after.date === isoDay(-2), pc2);
+      ok("another manager and HR cannot approve it", [403, 404].includes((await call("POST", `/tasks/review/${dt.id}/correction`, M2.tok, { requestId: pc2.requestId, approve: true })).s) && [403, 404].includes((await call("POST", `/tasks/review/${dt.id}/correction`, HR.tok, { requestId: pc2.requestId, approve: true })).s));
+      const ok2 = await call("POST", `/tasks/review/${dt.id}/correction`, M1.tok, { requestId: pc2.requestId, approve: true });
+      ok("the tagged manager approves it", ok2.s === 200, ok2);
+      const row = (await q(`select date::text d, "approvalStatus"::text ap, "approvedById" from daily_tasks where id=$1`, [dt.id]))[0];
+      ok("the task now carries the new date and keeps its approval (who approved is untouched)", row.d === isoDay(-2) && row.ap === "APPROVED" && row.approvedById === M1.id, row);
+      ok("a date two days back is inside the window: marked as a late submission, with no reason needed", (await q(`select "lateByDays" n, "outsideWindow" o from task_late_details where "taskId"=$1`, [dt.id]))[0]?.n === 2 && (await q(`select "outsideWindow" o from task_late_details where "taskId"=$1`, [dt.id]))[0]?.o === false);
+      ok("the rating was cleared for re-rating, as for any approved correction", rt.s === 200 && (await q(`select count(*)::int n from task_ratings where "taskId"=$1`, [dt.id]))[0].n === 0);
+      const hist = (await changes(E1, dt.id)).b.changes ?? [];
+      ok("the history keeps the old and the new date", JSON.stringify(hist).includes(orig) && JSON.stringify(hist).includes(isoDay(-2)), hist.length);
+      // outside the late window (default 3 days): the correction's own reason is the written reason
+      const r2 = await ask({ date: isoDay(-8), reason: "I forgot to enter this task last week" });
+      ok("a date outside the window is accepted because the correction carries a written reason", r2.s === 200, r2);
+      const pc3 = ((await call("GET", "/tasks/corrections/pending", M1.tok)).b.corrections ?? []).find((c) => c.taskId === dt.id);
+      await call("POST", `/tasks/review/${dt.id}/correction`, M1.tok, { requestId: pc3.requestId, approve: true });
+      const ld = (await q(`select "lateByDays" n, "outsideWindow" o, reason from task_late_details where "taskId"=$1`, [dt.id]))[0];
+      ok("it is marked outside the window and the reason is kept", ld?.o === true && ld?.n === 8 && /forgot to enter/.test(String(ld?.reason)), ld);
+      // moving back to today clears the late mark
+      await ask({ date: isoDay(0), reason: "it was actually today" }).then(async () => { const pc4 = ((await call("GET", "/tasks/corrections/pending", M1.tok)).b.corrections ?? []).find((c) => c.taskId === dt.id); await call("POST", `/tasks/review/${dt.id}/correction`, M1.tok, { requestId: pc4.requestId, approve: true }); });
+      ok("moving it back to today removes the late-submission mark", (await q(`select count(*)::int n from task_late_details where "taskId"=$1`, [dt.id]))[0].n === 0 && (await q(`select date::text d from daily_tasks where id=$1`, [dt.id]))[0].d === isoDay(0));
+      // the approving manager still cannot be changed by a correction
+      ok("the approving manager still cannot be changed by a correction (400)", (await ask({ taggedManagerId: M2.id, reason: "wrong manager" })).s === 400);
+    }
 
     console.log("\n## 7. A declined correction changes nothing and a new one can be sent");
     const dc = await send(E1, "TED decline");

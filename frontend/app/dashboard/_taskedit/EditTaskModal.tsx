@@ -55,14 +55,15 @@ export function EditTaskModal({
   const today = todayIso();
   const lateBy = date < today ? daysBetween(date, today) : 0;
   const dateChanged = date !== task.date;
-  const outsideWindow = !correction && dateChanged && lateBy > (latePolicy?.allowedDays ?? 3);
-  const tooOld = !correction && dateChanged && lateBy > (latePolicy?.maxDays ?? 14);
+  // The date can be changed by a correction too (the manager still has to approve it). Outside the window the correction's own reason is the written reason.
+  const outsideWindow = dateChanged && lateBy > (latePolicy?.allowedDays ?? 3);
+  const tooOld = dateChanged && lateBy > (latePolicy?.maxDays ?? 14);
 
   const before: Record<string, unknown> = { title: task.title, description: task.description ?? "", projectId: task.projectId ?? "", project: task.project, managerId: task.taggedManagerId ?? "", manager: task.taggedManager, date: task.date, hoursSpent: task.hoursSpent ?? null, priority: task.weight, progress: normProgress(task.progress), blockedReason: task.progress === "BLOCKED" ? task.blockedNote ?? "" : null };
   const after: Record<string, unknown> = { title: title.trim(), description: description.trim(), projectId, project: projectName(projectId), managerId, manager: managerName(managerId), date, hoursSpent: hours.trim() === "" ? null : Number(hours), priority: weight, progress, blockedReason: progress === "BLOCKED" ? blockedNote.trim() : null };
   const changes = fieldChanges(
-    Object.fromEntries(Object.entries(before).filter(([k]) => !correction || (k !== "date" && k !== "managerId" && k !== "manager"))),
-    Object.fromEntries(Object.entries(after).filter(([k]) => !correction || (k !== "date" && k !== "managerId" && k !== "manager")))
+    Object.fromEntries(Object.entries(before).filter(([k]) => !correction || (k !== "managerId" && k !== "manager"))),
+    Object.fromEntries(Object.entries(after).filter(([k]) => !correction || (k !== "managerId" && k !== "manager")))
   ).filter((c) => c.from !== c.to && !(c.from === "—" && c.to === "—"));
 
   function problem(): string | null {
@@ -75,9 +76,9 @@ export function EditTaskModal({
       const b = blockedReasonProblem(blockedNote);
       if (b) return b;
     }
-    if (!correction && date > today) return "A task can't be dated in the future.";
+    if (date > today) return "A task can't be dated in the future.";
     if (tooOld) return `That date is too old. Tasks can be moved back ${latePolicy?.maxDays ?? 14} days at most.`;
-    if (outsideWindow && lateReason.trim().length < 3) return "Add a reason (at least 3 characters) for moving it this far back.";
+    if (outsideWindow && !correction && lateReason.trim().length < 3) return "Add a reason (at least 3 characters) for moving it this far back.";
     if (correction && reason.trim().length < 3) return "Say why the correction is needed (at least 3 characters).";
     if (changes.length === 0) return "Nothing has changed yet.";
     return null;
@@ -90,7 +91,7 @@ export function EditTaskModal({
     try {
       const common = { title: title.trim(), description: description.trim(), teamId: projectId || undefined, hoursSpent: hours.trim() === "" ? null : Number(hours), weight, progress, ...(progress === "BLOCKED" ? { blockedNote: blockedNote.trim() } : {}) };
       if (correction) {
-        await apiPost(`/tasks/${task.id}/correction`, { ...common, reason: reason.trim() });
+        await apiPost(`/tasks/${task.id}/correction`, { ...common, reason: reason.trim(), ...(dateChanged ? { date } : {}) });
         onSaved("Correction sent to your manager. Nothing changes until they approve it.");
       } else {
         await apiPost(`/tasks/${task.id}/edit`, { ...common, version: task.version, taggedManagerId: managerId || undefined, date, ...(outsideWindow ? { lateReason: lateReason.trim() } : {}) });
@@ -187,7 +188,7 @@ export function EditTaskModal({
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <label className="block text-xs text-slate-500">
               Task date
-              <input type="date" value={date} max={isoDaysAgo(0)} min={isoDaysAgo(latePolicy?.maxDays ?? 14)} onChange={(e) => e.target.value && setDate(e.target.value)} disabled={correction} className={input} aria-label="Task date" />
+              <input type="date" value={date} max={isoDaysAgo(0)} min={isoDaysAgo(latePolicy?.maxDays ?? 14)} onChange={(e) => e.target.value && setDate(e.target.value)} className={input} aria-label="Task date" />
             </label>
             <label className="block text-xs text-slate-500">
               Progress
@@ -196,10 +197,10 @@ export function EditTaskModal({
               </select>
             </label>
           </div>
-          {!correction && dateChanged && lateBy > 0 && (
-            <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{lateBy} day{lateBy === 1 ? "" : "s"} back. {outsideWindow ? `That is more than the ${latePolicy?.allowedDays ?? 3}-day window, so a reason is needed.` : "Inside the allowed window, it will be marked as a late submission."}</p>
+          {dateChanged && lateBy > 0 && (
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{lateBy} day{lateBy === 1 ? "" : "s"} back. {outsideWindow ? `That is more than the ${latePolicy?.allowedDays ?? 3}-day window, so ${correction ? "the reason you give below is kept as the written reason" : "a reason is needed"}.` : "Inside the allowed window, it will be marked as a late submission."}</p>
           )}
-          {outsideWindow && !tooOld && (
+          {!correction && outsideWindow && !tooOld && (
             <label className="block text-xs text-slate-500">
               Reason for moving it back <span className="text-rose-500">*</span>
               <textarea value={lateReason} onChange={(e) => setLateReason(e.target.value)} rows={2} maxLength={300} className={`${input} resize-y [overflow-wrap:anywhere]`} aria-label="Reason for moving the date back" />
