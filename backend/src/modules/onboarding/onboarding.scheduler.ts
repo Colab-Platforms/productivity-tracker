@@ -16,6 +16,7 @@ import { ownerAdminIds } from "../../lib/owner.js";
 import { getPinnedCompany } from "../../lib/deployment.js";
 import { platformToday } from "../../lib/dates.js";
 import { sendOnboardingReminders } from "./onboarding.reminders.js";
+import { runDocumentDeadlineAlerts } from "../documents/documentDeadline.js";
 
 const EVERY_MINUTES = 15;
 const DEFAULT_SLA_HOURS = 48;
@@ -99,6 +100,7 @@ export function startOnboardingScheduler() {
     try {
            const raised = await generateOnboardingAlerts();
       await sendOnboardingReminders();
+      await runDocumentDeadlineAlerts().catch((e) => console.error("[doc-deadline] failed:", e instanceof Error ? e.message : e));
       if (raised > 0) console.log(`[onboarding] ${raised} candidate(s) past the HR target`);
     } catch (error) {
       console.error("[onboarding] scheduler failed:", error);

@@ -63,8 +63,7 @@ function buildReminder(name: string, pending: number, hours: number) {
     "This is a " + stage + " that " + pending +
     " joining document(s) are still pending on your profile.\n\n" +
     "Please upload them here: " + portal + "/dashboard/onboarding\n\n" +
-    "Your tracker stays locked until HR has approved them, so the sooner " +
-    "these are in, the sooner you are set up.\n\n" +
+    "Please upload them within 15 days of joining.\n\n" +
     "- HR";
 
   const html =
@@ -76,8 +75,7 @@ function buildReminder(name: string, pending: number, hours: number) {
     'style="background:#1d4ed8;color:#fff;padding:10px 16px;' +
     'text-decoration:none;border-radius:6px;display:inline-block">' +
     "Upload documents</a></p>" +
-    "<p style=\"color:#555\">Your tracker stays locked until HR has approved " +
-    "them, so the sooner these are in, the sooner you are set up.</p>" +
+    "<p style=\"color:#555\">Please upload them within 15 days of joining.</p>" +
     "<p>- HR</p></div>";
 
   return {

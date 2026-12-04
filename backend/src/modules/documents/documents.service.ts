@@ -5,6 +5,7 @@ import { isOwnerAdmin, ownerAdminIds } from "../../lib/owner.js";
 import { auditNote } from "../../lib/auditContext.js";
 import { isApplicable, scopeMap, typesOf } from "../onboarding/onboarding.service.js";
 import { accessFor, scopeWhere } from "../../lib/companyAccess.js";
+import { deadlineFor } from "./documentDeadline.js";
 
 // ---------------------------------------------------------------------------
 // DOCUMENTS: the employee's own checklist, and HR's tracking of who has what.
@@ -122,7 +123,9 @@ export async function listMine(userId: string) {
     scopeMap(me.platformId),
   ]);
   const type = types.get(userId) ?? null;
-  return { employmentType: type, ...checklist(requirements, docs as unknown as Doc[], scopeBy, type) };
+  // The 15-day joining-document deadline banner (null when it does not apply).
+  const deadline = await deadlineFor(userId).catch(() => null);
+  return { employmentType: type, deadline, ...checklist(requirements, docs as unknown as Doc[], scopeBy, type) };
 }
 
 // --- HR / Admin --------------------------------------------------------------------------------

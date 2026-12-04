@@ -17,7 +17,8 @@ export type Item = {
 };
 export type Archived = { documentId: string; name: string; fileName: string | null; uploadedAt: string | null; status: Status; statusLabel: string; reason: string };
 export type Summary = { required: number; verified: number; submitted: number; rejected: number; missing: number };
-export type Mine = { employmentType: string | null; items: Item[]; archived: Archived[]; summary: Summary };
+export type Deadline = { days: number; joinedOn: string; deadline: string; daysLeft: number; overdue: boolean; missing: number };
+export type Mine = { deadline?: Deadline | null; employmentType: string | null; items: Item[]; archived: Archived[]; summary: Summary };
 const STATUS_STYLE: Record<Status, string> = { NOT_SUBMITTED: "bg-slate-100 text-slate-600", SUBMITTED: "bg-amber-50 text-amber-700", VERIFIED: "bg-emerald-50 text-emerald-700", REJECTED: "bg-red-50 text-red-600" };
 export const date = (s: string | null) => (s ? new Date(s).toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" }) : "");
 
@@ -101,6 +102,13 @@ export function MyDocuments() {
       {!mine.data && !mine.error && <div className="space-y-2" aria-busy="true">{[0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-14" />)}</div>}
       {mine.data && (
         <>
+          {mine.data.deadline && (
+            <p data-testid="doc-deadline" role="status" className={`mb-4 rounded-xl px-4 py-3 text-sm ${mine.data.deadline.overdue ? "bg-red-50 text-red-700" : mine.data.deadline.daysLeft <= 5 ? "bg-amber-50 text-amber-800" : "bg-indigo-50 text-indigo-800"}`}>
+              {mine.data.deadline.overdue
+                ? `Overdue: ${mine.data.deadline.missing} joining document${mine.data.deadline.missing === 1 ? "" : "s"} should have been uploaded by ${date(mine.data.deadline.deadline)} (${-mine.data.deadline.daysLeft} day${-mine.data.deadline.daysLeft === 1 ? "" : "s"} ago). Please upload them now.`
+                : `Please upload your joining documents within ${mine.data.deadline.days} days of joining: ${mine.data.deadline.missing} still to upload, ${mine.data.deadline.daysLeft === 0 ? "due today" : `${mine.data.deadline.daysLeft} day${mine.data.deadline.daysLeft === 1 ? "" : "s"} left`} (by ${date(mine.data.deadline.deadline)}).`}
+            </p>
+          )}
           {uploadable.length > 0 && (
             <div data-testid="upload-bar" className="mb-4 flex flex-wrap items-end gap-3 rounded-xl bg-[#F3F7F6] p-3">
               <label className="text-sm text-slate-600">Document type
