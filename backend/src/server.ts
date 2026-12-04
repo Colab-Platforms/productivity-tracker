@@ -147,7 +147,7 @@ api.use("/auth", authRoutes);
 api.use("/tracker", requireAuth, requireTrackerAccess, trackerRoutes);
 api.use("/tasks", requireAuth, requireTrackerAccess, taskRoutes);
 api.use("/kpi", requireAuth, requireTrackerAccess, kpiRoutes);
-api.use("/reports", reportRoutes);
+api.use("/reports", requireAuth, requireTrackerAccess, reportRoutes);
 api.use("/admin", adminRoutes);
 api.use("/tickets", ticketRoutes);
 api.use("/queries", queryRoutes);

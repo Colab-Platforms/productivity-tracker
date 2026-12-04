@@ -58,6 +58,8 @@ type Onboarding = {
   onboardingStatus: string;
   trackerAccessEnabled: boolean;
   mustChangePassword: boolean;
+  /** KYC: Aadhaar OR PAN, approved by HR. Approval unlocks the tracker. */
+  kyc?: "NOT_UPLOADED" | "PENDING" | "APPROVED" | "REJECTED";
   progress: { done: number; total: number };
   waitingOnHrSince: string | null;
   checklist: ChecklistItem[];
@@ -125,8 +127,13 @@ export default function OnboardingPage() {
 
   // While HR is reviewing there is nothing to do but wait, so the page
   // checks back on its own rather than asking them to refresh.
+  // KYC approved by HR: the tracker is already unlocked, so go straight to the dashboard (no new sign-in needed).
   useEffect(() => {
-    if (!data || data.onboardingStatus === "ACTIVE") return;
+    if (data && data.trackerAccessEnabled && !data.mustChangePassword) router.replace("/dashboard");
+  }, [data, router]);
+
+  useEffect(() => {
+    if (!data || data.trackerAccessEnabled) return;
     const t = setInterval(() => void load(), 30000);
     return () => clearInterval(t);
   }, [data, load]);
@@ -185,9 +192,20 @@ export default function OnboardingPage() {
   // Active but HR has switched "Tracker access" off: the dashboard sends this person here, so saying "you're all set" with a button back
   // to the dashboard would just loop. Say what is actually wrong and who can fix it.
   const accessOff = data.onboardingStatus === "ACTIVE" && !data.trackerAccessEnabled;
+  // A new joiner whose KYC is not approved yet: this screen is all they get.
+  const kycMode = !data.trackerAccessEnabled && !accessOff;
+  const KYC_COPY: Record<string, { title: string; body: string }> = {
+    NOT_UPLOADED: { title: "Complete your KYC", body: "Upload your Aadhaar card or your PAN card (one is enough). HR will verify it and activate your HRMS tracker access." },
+    PENDING: { title: "Your KYC verification is pending", body: "Your KYC verification is pending. HR will review your document and activate your HRMS tracker access once approved." },
+    REJECTED: { title: "Your KYC document was rejected", body: "HR could not accept the document you uploaded. See the reason below and upload a corrected Aadhaar or PAN. Your tracker access stays locked until HR approves it." },
+    APPROVED: { title: "KYC approved", body: "Opening your dashboard..." },
+  };
   const stage = accessOff
     ? { title: "Tracker access is switched off", body: "Your account is active, but the tracker has not been switched on for you." }
-    : (STAGE_COPY[data.onboardingStatus] ?? STAGE_COPY.OFFER_SENT!);
+    : kycMode
+      ? (KYC_COPY[data.kyc ?? "NOT_UPLOADED"] ?? KYC_COPY.NOT_UPLOADED!)
+      : (STAGE_COPY[data.onboardingStatus] ?? STAGE_COPY.OFFER_SENT!);
+  const shownChecklist = kycMode ? data.checklist.filter((c) => c.category === "IDENTITY") : data.checklist;
   const pct =
     data.progress.total > 0
       ? Math.round((data.progress.done / data.progress.total) * 100)
@@ -244,7 +262,7 @@ export default function OnboardingPage() {
         ) : (
           <>
             {/* progress */}
-            <div className="rounded-2xl bg-white shadow-[var(--shadow-card)] p-5">
+            {!kycMode && <div className="rounded-2xl bg-white shadow-[var(--shadow-card)] p-5">
               <div className="flex items-end justify-between">
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
                   Your documents
@@ -259,9 +277,15 @@ export default function OnboardingPage() {
                   style={{ width: `${pct}%` }}
                 />
               </div>
-            </div>
+            </div>}
 
-            {data.waitingOnHrSince && (
+            {kycMode && (
+              <p data-testid="kyc-note" className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+                KYC verification: upload either your Aadhaar card or your PAN card. You do not need both. The rest of your documents are asked for after HR approves this one.
+              </p>
+            )}
+
+            {!kycMode && data.waitingOnHrSince && (
               <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
                 Everything you need to provide is in. HR has been reviewing since{" "}
                 {new Date(data.waitingOnHrSince).toLocaleString("en-IN", {
@@ -283,7 +307,7 @@ export default function OnboardingPage() {
             {/* checklist */}
             <div className="overflow-hidden rounded-2xl bg-white shadow-[var(--shadow-card)]">
               <ul className="divide-y divide-indigo-50">
-                {data.checklist.map((item) => (
+                {shownChecklist.map((item) => (
                   <ChecklistRow
                     key={item.requirementId}
                     item={item}

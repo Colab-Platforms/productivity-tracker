@@ -1,6 +1,5 @@
-// Who may use the tracker (clock in, breaks, tasks).
-// Documents no longer lock anyone out: a new joiner can sign in, set their own password and clock in straight away, while HR uploads and
-// verifies their documents in the background. The only lock left is the manual "Tracker access" switch: if HR switches it OFF for a person
-// whose onboarding is already ACTIVE, that person is locked. During onboarding the flag is ignored.
-export const trackerOpen = (u: { trackerAccessEnabled: boolean; onboardingStatus: unknown }): boolean =>
-  u.trackerAccessEnabled || String(u.onboardingStatus) !== "ACTIVE";
+// Who may use the tracker (clock in, breaks, tasks, history, reports).
+// A NEW employee is locked until HR approves their KYC (an Aadhaar OR PAN document, category IDENTITY): approving it switches trackerAccessEnabled on
+// (see recomputeOnboarding). Every other document (photograph, degree, bank proof, resume, ...) is independent and never blocks the tracker.
+// Existing employees were created with the flag ON and are unaffected. HR can still switch it off or on by hand.
+export const trackerOpen = (u: { trackerAccessEnabled: boolean; onboardingStatus?: unknown }): boolean => u.trackerAccessEnabled === true;

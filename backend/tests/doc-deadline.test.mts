@@ -41,7 +41,7 @@ ok("overdue: the reporting manager and HR are told once", (await notes(MG, "DOCU
 ok("staff are told only about the overdue person, not the ones still within time", !(await notes(MG, "DOCUMENT_DEADLINE_STAFF"))[0].body.includes("DDL-D5"));
 await runDocumentDeadlineAlerts(); await runDocumentDeadlineAlerts();
 ok("running the job again sends nothing twice", (await notes(people.d5)).length === 1 && (await notes(people.over)).length === 1 && (await notes(MG, "DOCUMENT_DEADLINE_STAFF")).length === 1);
-const b = await deadlineFor(people.d5); ok("the employee's banner: 5 days left, 2 missing", b?.daysLeft === 5 && b.missing === 2 && !b.overdue, b);
+const b = await deadlineFor(people.d5); ok("the employee banner: 5 days left, 1 missing (Aadhaar or PAN counts once)", b?.daysLeft === 5 && b.missing === 1 && !b.overdue, b);
 const bo = await deadlineFor(people.over); ok("the overdue banner says overdue", bo?.overdue === true && bo.daysLeft === -3, bo);
 ok("no banner for someone with everything uploaded or an old employee", (await deadlineFor(people.done)) === null && (await deadlineFor(people.old)) === null);
 await q(`insert into employee_documents (id,"platformId","userId","requirementId",category,status,"fileName","uploadedAt","createdAt","updatedAt") select gen_random_uuid(),$1,$2,id,'IDENTITY'::"DocumentCategory",'SUBMITTED'::"DocumentStatus",'b.pdf',now(),now(),now() from document_requirements where "platformId"=$1`, [P, people.d5]);

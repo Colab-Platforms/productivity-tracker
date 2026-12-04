@@ -223,6 +223,9 @@ export async function recomputeOnboarding(userId: string) {
   else status = String(user.onboardingStatus); // nothing uploaded yet â€” leave it
 
   const becameActive = status === "ACTIVE";
+  // KYC: one approved identity document (Aadhaar or PAN, category IDENTITY) unlocks the tracker. The other documents are independent of it.
+  const kycApproved = documents.some((d) => String(d.category) === "IDENTITY" && String(d.status) === "APPROVED");
+  const unlockByKyc = kycApproved && !user.trackerAccessEnabled && !becameActive;
 
   // The 48-hour HR clock. Starts the moment the last mandatory document is
   // in, and is cleared when onboarding completes so a finished candidate
@@ -239,6 +242,7 @@ export async function recomputeOnboarding(userId: string) {
     data: {
       onboardingStatus: status as never,
       documentsSubmittedAt,
+      ...(unlockByKyc ? { status: "ACTIVE" as const, trackerAccessEnabled: true, accessGrantedAt: new Date() } : {}),
       ...(becameActive
         ? {
             status: "ACTIVE" as const,
@@ -322,8 +326,8 @@ export async function createHire(
         dateOfJoining: data.dateOfJoining ? parseIsoDay(data.dateOfJoining) : null,
         shiftId: data.shiftId || null,
         onboardingStatus: "OFFER_SENT",
-        // Documents no longer lock the tracker: the joiner can clock in once they have set their own password.
-        trackerAccessEnabled: true,
+        // New joiners stay locked until HR approves their KYC (Aadhaar or PAN).
+        trackerAccessEnabled: false,
         mustChangePassword: true, // the joiner must replace the HR-chosen temporary password
       },
       select: { id: true, employeeCode: true, email: true, firstName: true, lastName: true },
@@ -691,6 +695,9 @@ export async function getMyOnboarding(userId: string) {
     };
   });
 
+  // KYC state: Aadhaar OR PAN (one is enough). Approved unlocks the tracker; the screen shows what HR still has to do.
+  const idDocs = checklist.filter((c) => c.category === "IDENTITY");
+  const kyc = idDocs.some((c) => c.status === "APPROVED") ? "APPROVED" : idDocs.some((c) => c.status === "SUBMITTED") ? "PENDING" : idDocs.some((c) => c.status === "REJECTED") ? "REJECTED" : "NOT_UPLOADED";
   const mandatory = checklist.filter((c) => c.isMandatory);
   const done = mandatory.filter((c) => ["SUBMITTED", "APPROVED"].includes(c.status)).length;
 
@@ -706,6 +713,7 @@ export async function getMyOnboarding(userId: string) {
     onboardingStatus: user.onboardingStatus,
     trackerAccessEnabled: user.trackerAccessEnabled,
     mustChangePassword: user.mustChangePassword,
+    kyc,
     progress: { done, total: mandatory.length },
     waitingOnHrSince: user.documentsSubmittedAt,
     checklist,
