@@ -4,6 +4,7 @@ import { prisma } from "../../lib/prisma.js";
 import { isOwnerAdmin, ownerAdminIds } from "../../lib/owner.js";
 import { auditNote } from "../../lib/auditContext.js";
 import { isApplicable, scopeMap, typesOf } from "../onboarding/onboarding.service.js";
+import { accessFor, scopeWhere } from "../../lib/companyAccess.js";
 
 // ---------------------------------------------------------------------------
 // DOCUMENTS: the employee's own checklist, and HR's tracking of who has what.
@@ -151,7 +152,7 @@ export async function documentHistory(viewerId: string, documentId: string) {
 
 export async function tracking(
   viewerId: string,
-  f: { q?: unknown; status?: unknown; employmentType?: unknown; teamId?: unknown }
+  f: { q?: unknown; status?: unknown; employmentType?: unknown; teamId?: unknown; companyId?: unknown }
 ) {
   const v = await staff(viewerId);
   const q = String(f.q ?? "").trim().slice(0, 80);
@@ -161,34 +162,46 @@ export async function tracking(
   const teamId = f.teamId ? String(f.teamId) : "";
 
   const owners = await ownerAdminIds(); // owners are not part of the employee document compliance list or its counts
+  // Every company this HR/Admin acts on (own company, assigned companies, or all for top management), not only their own.
+  const access = await accessFor(viewerId);
+  const companyId = f.companyId ? String(f.companyId) : "";
   const users = await prisma.user.findMany({
     where: {
-      platformId: v.platformId,
+      ...scopeWhere(access),
+      ...(companyId ? { platformId: companyId } : {}),
       status: { notIn: await inactiveStatuses() },
       ...(owners.length ? { id: { notIn: owners } } : {}),
       ...(q ? { OR: [{ firstName: { contains: q, mode: "insensitive" as const } }, { lastName: { contains: q, mode: "insensitive" as const } }, { employeeCode: { contains: q, mode: "insensitive" as const } }] } : {}),
       ...(teamId ? { teamMemberships: { some: { teamId, isActive: true } } } : {}),
     },
-    select: { id: true, firstName: true, lastName: true, employeeCode: true, designation: true, status: true },
+    select: { id: true, platformId: true, firstName: true, lastName: true, employeeCode: true, designation: true, status: true },
     orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
     take: 1000,
   });
   const ids = users.map((u) => u.id);
-  const [requirements, docs, types, scopeBy, teams] = await Promise.all([
-    prisma.documentRequirement.findMany({ where: { platformId: v.platformId } }),
+  const companyIds = [...new Set(users.map((u) => u.platformId))];
+  const [reqAll, docs, types, scopeBy, teams, companiesAll] = await Promise.all([
+    companyIds.length ? prisma.documentRequirement.findMany({ where: { platformId: { in: companyIds } } }) : Promise.resolve([]),
     ids.length ? prisma.employeeDocument.findMany({ where: { userId: { in: ids }, ...notWarningLetter }, include: { reviewedBy: { select: { firstName: true, lastName: true } } } }) : Promise.resolve([]),
     typesOf(ids),
-    scopeMap(v.platformId),
-    prisma.team.findMany({ where: { platformId: v.platformId, isActive: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    companyIds.length ? scopeMap(companyIds) : Promise.resolve(new Map<string, string[]>()),
+    prisma.team.findMany({ where: { ...scopeWhere(access), ...(companyId ? { platformId: companyId } : {}), isActive: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    prisma.platform.findMany({ where: access.all ? {} : { id: { in: [v.platformId, ...access.ids] } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
   ]);
+  const reqByCompany = new Map<string, typeof reqAll>();
+  for (const r of reqAll) reqByCompany.set(r.platformId, [...(reqByCompany.get(r.platformId) ?? []), r]);
+  const companyName = new Map(companiesAll.map((c) => [c.id, c.name]));
   const docsBy = new Map<string, Doc[]>();
   for (const d of docs) docsBy.set(d.userId, [...(docsBy.get(d.userId) ?? []), d as unknown as Doc]);
 
   let rows = users.map((u) => {
     const type = types.get(u.id) ?? null;
-    const c = checklist(requirements, docsBy.get(u.id) ?? [], scopeBy, type);
+    // Each person is judged against THEIR OWN company's list of required documents.
+    const c = checklist(reqByCompany.get(u.platformId) ?? [], docsBy.get(u.id) ?? [], scopeBy, type);
     return {
       id: u.id,
+      company: companyName.get(u.platformId) ?? null,
+      companyId: u.platformId,
       name: name(u),
       employeeCode: u.employeeCode,
       designation: u.designation,
@@ -209,18 +222,18 @@ export async function tracking(
   if (wantStatus === "pending") rows = rows.filter((r) => r.submitted > 0);
   if (wantStatus === "rejected") rows = rows.filter((r) => r.rejected > 0);
   if (wantStatus === "complete") rows = rows.filter((r) => r.complete);
-  return { totals, teams, rows };
+  return { totals, teams, companies: companiesAll, rows };
 }
 
 export async function employeeChecklist(viewerId: string, userId: string) {
   const v = await staff(viewerId);
-  const u = await prisma.user.findFirst({ where: { id: userId, platformId: v.platformId }, select: { id: true, firstName: true, lastName: true, employeeCode: true, designation: true, status: true } });
+  const u = await prisma.user.findFirst({ where: { id: userId, ...scopeWhere(await accessFor(viewerId)) }, select: { id: true, platformId: true, firstName: true, lastName: true, employeeCode: true, designation: true, status: true } });
   if (!u) throw new Error("NOT_FOUND");
   const [requirements, docs, types, scopeBy] = await Promise.all([
-    prisma.documentRequirement.findMany({ where: { platformId: v.platformId }, orderBy: [{ sortOrder: "asc" }, { label: "asc" }] }),
+    prisma.documentRequirement.findMany({ where: { platformId: u.platformId }, orderBy: [{ sortOrder: "asc" }, { label: "asc" }] }),
     prisma.employeeDocument.findMany({ where: { userId, ...notWarningLetter }, include: { reviewedBy: { select: { firstName: true, lastName: true } } } }),
     typesOf([userId]),
-    scopeMap(v.platformId),
+    scopeMap(u.platformId),
   ]);
   const type = types.get(userId) ?? null;
   return { employee: { id: u.id, name: name(u), employeeCode: u.employeeCode, designation: u.designation }, employmentType: type, ...checklist(requirements, docs as unknown as Doc[], scopeBy, type) };
@@ -228,7 +241,7 @@ export async function employeeChecklist(viewerId: string, userId: string) {
 
 export async function setEmploymentType(viewerId: string, userId: string, value: unknown) {
   const v = await staff(viewerId);
-  const target = await prisma.user.findFirst({ where: { id: userId, platformId: v.platformId }, select: { id: true, firstName: true, lastName: true } });
+  const target = await prisma.user.findFirst({ where: { id: userId, ...scopeWhere(await accessFor(viewerId)) }, select: { id: true, firstName: true, lastName: true } });
   if (!target) throw new Error("NOT_FOUND");
   const next = value === null || value === "" || value === undefined ? null : EMPLOYMENT_TYPES.find((t) => t === value);
   if (value !== null && value !== "" && value !== undefined && !next) throw new Error("BAD_EMPLOYMENT_TYPE");

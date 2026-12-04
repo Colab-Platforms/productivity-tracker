@@ -16,8 +16,8 @@ import { MyDocuments, Chip, card, date, readFile, useApi, viewFile, type Mine, t
 // Nothing is deleted when a requirement is switched off: submitted files are kept.
 // ---------------------------------------------------------------------------
 
-type Row = { id: string; name: string; employeeCode: string | null; designation: string | null; employmentType: string | null; complete: boolean } & Summary;
-type Tracking = { totals: { people: number; withMissing: number; withPending: number; withRejected: number; complete: number }; teams: { id: string; name: string }[]; rows: Row[] };
+type Row = { id: string; company?: string | null; name: string; employeeCode: string | null; designation: string | null; employmentType: string | null; complete: boolean } & Summary;
+type Tracking = { totals: { people: number; withMissing: number; withPending: number; withRejected: number; complete: number }; teams: { id: string; name: string }[]; companies?: { id: string; name: string }[]; rows: Row[] };
 type Checklist = Mine & { employee: { id: string; name: string; employeeCode: string | null; designation: string | null } };
 type Requirement = {
   id: string; category: string; label: string; helpText: string | null; isMandatory: boolean; uploadedByEmployee: boolean; isActive: boolean;
@@ -71,6 +71,7 @@ function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
   const [status, setStatus] = useState("");
   const [type, setType] = useState("");
   const [teamId, setTeamId] = useState("");
+  const [companyId, setCompanyId] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -83,6 +84,7 @@ function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
   if (status) qs.set("status", status);
   if (type) qs.set("employmentType", type);
   if (teamId) qs.set("teamId", teamId);
+  if (companyId) qs.set("companyId", companyId);
   const t = useApi<Tracking>(`/documents/tracking?${qs.toString()}`, reload);
   const tot = t.data?.totals;
   const filters: [string, string, number | undefined, string][] = [["", "Everyone", tot?.people, "bg-indigo-50 text-indigo-700"], ["missing", "Missing documents", tot?.withMissing, "bg-red-50 text-red-600"], ["pending", "Waiting for review", tot?.withPending, "bg-amber-50 text-amber-700"], ["rejected", "Has rejected", tot?.withRejected, "bg-red-50 text-red-600"], ["complete", "Complete", tot?.complete, "bg-emerald-50 text-emerald-700"]];
@@ -101,6 +103,13 @@ function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
             <option value="">All</option>{TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}<option value="UNSPECIFIED">Not set</option>
           </select>
         </label>
+        {(t.data?.companies?.length ?? 0) > 1 && (
+          <label className="text-xs text-slate-500">Company
+            <select value={companyId} onChange={(e) => { setCompanyId(e.target.value); setTeamId(""); }} className="mt-1 block rounded-xl border border-indigo-100 bg-white px-3 py-2 text-sm text-slate-800">
+              <option value="">All companies</option>{t.data?.companies?.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+          </label>
+        )}
         <label className="text-xs text-slate-500">Team
           <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="mt-1 block rounded-xl border border-indigo-100 bg-white px-3 py-2 text-sm text-slate-800">
             <option value="">All teams</option>{t.data?.teams.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
@@ -117,7 +126,7 @@ function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
             <tbody className="divide-y divide-indigo-100">
               {t.data.rows.map((r) => (
                 <tr key={r.id} onClick={() => setOpenId(r.id)} className="cursor-pointer hover:bg-indigo-50/40">
-                  <td className="py-3"><p className="font-medium text-slate-900">{r.name}</p><p className="text-xs text-slate-400">{r.employeeCode}</p></td>
+                  <td className="py-3"><p className="font-medium text-slate-900">{r.name}</p><p className="text-xs text-slate-400">{r.employeeCode}{r.company && (t.data?.companies?.length ?? 0) > 1 ? ` · ${r.company}` : ""}</p></td>
                   <td className="py-3 text-slate-600">{typeLabel(r.employmentType)}</td>
                   <td className="py-3 text-right tabular-nums text-slate-600">{r.required}</td>
                   <td className="py-3 text-right tabular-nums text-emerald-700">{r.verified}</td>
