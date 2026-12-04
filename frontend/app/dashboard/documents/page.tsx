@@ -69,8 +69,8 @@ function DocumentsInner() {
 // ---------------------------------------------------------------------------
 const STAGE_STYLE: Record<string, string> = { APPROVED: "bg-emerald-50 text-emerald-700", PENDING: "bg-amber-50 text-amber-700", REJECTED: "bg-red-50 text-red-600", NOT_SUBMITTED: "bg-slate-100 text-slate-600" };
 function StageChip({ kind, s, muted }: { kind: "kyc" | "docs"; s: Stage; muted?: boolean }) {
-  const label = kind === "kyc" ? { APPROVED: "KYC Approved", PENDING: "KYC Pending", REJECTED: "KYC Rejected", NOT_SUBMITTED: muted ? "Not required" : "KYC not submitted" }[s] : { APPROVED: "Documents Approved", PENDING: "Documents Pending", REJECTED: "Documents Rejected", NOT_SUBMITTED: "Not submitted" }[s];
-  return <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${muted && s === "NOT_SUBMITTED" ? "bg-slate-50 text-slate-400" : STAGE_STYLE[s]}`}>{label}</span>;
+  const label = kind === "kyc" ? { APPROVED: "KYC Approved", PENDING: "KYC Pending", REJECTED: "KYC Rejected", NOT_SUBMITTED: muted ? "Not required" : "Not submitted" }[s] : { APPROVED: "Documents Approved", PENDING: "Documents Pending", REJECTED: "Documents Rejected", NOT_SUBMITTED: "Not submitted" }[s];
+  return <span title={label} className={`inline-block max-w-full truncate whitespace-nowrap rounded-full px-2.5 py-0.5 align-middle text-xs font-medium ${muted && s === "NOT_SUBMITTED" ? "bg-slate-50 text-slate-400" : STAGE_STYLE[s]}`}>{label}</span>;
 }
 function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
   const [q, setQ] = useState("");
@@ -149,21 +149,22 @@ function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
       {t.data && t.data.rows.length === 0 && <p className="mt-4 rounded-xl bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">No one matches.</p>}
       {t.data && t.data.rows.length > 0 && (
         <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-sm">
-            <thead><tr className="text-xs text-slate-400"><th className="py-2 font-medium">Employee</th><th className="py-2 font-medium">Type</th><th className="py-2 font-medium">KYC</th><th className="py-2 font-medium">Remaining documents</th><th className="py-2 text-right font-medium">Required</th><th className="py-2 text-right font-medium">Approved</th><th className="py-2 text-right font-medium">Pending HR Verification</th><th className="py-2 text-right font-medium">Rejected</th><th className="py-2 text-right font-medium">Not Uploaded</th><th className="py-2" /></tr></thead>
+          <table className="w-full min-w-[860px] table-fixed text-left text-sm">
+            <colgroup><col className="w-[16%]" /><col className="w-[8%]" /><col className="w-[12%]" /><col className="w-[16%]" /><col className="w-[7%]" /><col className="w-[8%]" /><col className="w-[11%]" /><col className="w-[8%]" /><col className="w-[9%]" /><col className="w-[5%]" /></colgroup>
+            <thead><tr className="align-bottom text-xs text-slate-400"><th className="px-2 py-2 font-medium">Employee</th><th className="px-2 py-2 font-medium">Type</th><th className="px-2 py-2 font-medium">KYC</th><th className="px-2 py-2 font-medium">Remaining documents</th><th className="px-2 py-2 text-right font-medium">Required</th><th className="px-2 py-2 text-right font-medium">Approved</th><th className="px-2 py-2 text-right font-medium">Pending HR Verification</th><th className="px-2 py-2 text-right font-medium">Rejected</th><th className="px-2 py-2 text-right font-medium">Not Uploaded</th><th className="px-2 py-2" /></tr></thead>
             <tbody className="divide-y divide-indigo-100">
               {t.data.rows.slice(page * PAGE, page * PAGE + PAGE).map((r) => (
                 <tr key={r.id} onClick={() => setOpenId(r.id)} className="cursor-pointer hover:bg-indigo-50/40">
-                  <td className="py-3"><p className="font-medium text-slate-900">{r.name}</p><p className="text-xs text-slate-400">{r.employeeCode}{r.company && (t.data?.companies?.length ?? 0) > 1 ? ` · ${r.company}` : ""}</p></td>
-                  <td className="py-3 text-slate-600">{typeLabel(r.employmentType)}</td>
-                  <td className="py-3"><StageChip kind="kyc" s={r.kyc} muted={r.kycRequired === false} /></td>
-                  <td className="py-3"><StageChip kind="docs" s={r.remaining} /></td>
-                  <td className="py-3 text-right tabular-nums text-slate-600">{r.required}</td>
-                  <td className="py-3 text-right tabular-nums text-emerald-700">{r.verified}</td>
-                  <td className="py-3 text-right tabular-nums text-amber-700">{r.submitted}</td>
-                  <td className="py-3 text-right tabular-nums text-red-600">{r.rejected}</td>
-                  <td className="py-3 text-right tabular-nums font-semibold text-red-600">{r.missing}</td>
-                  <td className="py-3 text-right text-xs text-indigo-600">Open</td>
+                  <td className="px-2 py-3"><p className="truncate font-medium text-slate-900" title={r.name}>{r.name}</p><p className="truncate text-xs text-slate-400" title={`${r.employeeCode ?? ""}${r.company ? ` · ${r.company}` : ""}`}>{r.employeeCode}{r.company && (t.data?.companies?.length ?? 0) > 1 ? ` · ${r.company}` : ""}</p></td>
+                  <td className="px-2 py-3 text-slate-600">{typeLabel(r.employmentType)}</td>
+                  <td className="px-2 py-3"><StageChip kind="kyc" s={r.kyc} muted={r.kycRequired === false} /></td>
+                  <td className="px-2 py-3"><StageChip kind="docs" s={r.remaining} /></td>
+                  <td className="px-2 py-3 text-right tabular-nums text-slate-600">{r.required}</td>
+                  <td className="px-2 py-3 text-right tabular-nums text-emerald-700">{r.verified}</td>
+                  <td className="px-2 py-3 text-right tabular-nums text-amber-700">{r.submitted}</td>
+                  <td className="px-2 py-3 text-right tabular-nums text-red-600">{r.rejected}</td>
+                  <td className="px-2 py-3 text-right tabular-nums font-semibold text-red-600">{r.missing}</td>
+                  <td className="px-2 py-3 text-right text-xs font-medium text-indigo-600">Open</td>
                 </tr>
               ))}
             </tbody>
