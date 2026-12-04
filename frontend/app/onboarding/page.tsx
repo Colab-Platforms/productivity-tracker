@@ -44,6 +44,8 @@ type ChecklistItem = {
   uploadedAt: string | null;
   rejectionReason: string | null;
   documentId: string | null;
+  /** uploaded but not yet submitted to HR */
+  draft?: boolean;
 };
 
 type Onboarding = {
@@ -59,7 +61,7 @@ type Onboarding = {
   trackerAccessEnabled: boolean;
   mustChangePassword: boolean;
   /** KYC: Aadhaar OR PAN, approved by HR. Approval unlocks the tracker. */
-  kyc?: "NOT_UPLOADED" | "PENDING" | "APPROVED" | "REJECTED";
+  kyc?: "NOT_UPLOADED" | "DRAFT" | "PENDING" | "APPROVED" | "REJECTED";
   progress: { done: number; total: number };
   waitingOnHrSince: string | null;
   checklist: ChecklistItem[];
@@ -107,6 +109,7 @@ export default function OnboardingPage() {
   const [data, setData] = useState<Onboarding | null>(null);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -134,9 +137,22 @@ export default function OnboardingPage() {
 
   useEffect(() => {
     if (!data || data.trackerAccessEnabled) return;
-    const t = setInterval(() => void load(), 30000);
+    const t = setInterval(() => void load(), 15000);
     return () => clearInterval(t);
   }, [data, load]);
+
+  async function submitKyc() {
+    setSubmitting(true);
+    setError("");
+    try {
+      await call("/onboarding/me/documents/submit", "POST", { scope: "KYC" });
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not submit that");
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   async function upload(item: ChecklistItem, file: File) {
     if (file.size > 10 * 1024 * 1024) {
@@ -195,8 +211,9 @@ export default function OnboardingPage() {
   // A new joiner whose KYC is not approved yet: this screen is all they get.
   const kycMode = !data.trackerAccessEnabled && !accessOff;
   const KYC_COPY: Record<string, { title: string; body: string }> = {
+    DRAFT: { title: "Submit your KYC for verification", body: "Your document is uploaded but not sent yet. Press Submit for Verification so HR can review it and activate your HRMS tracker access." },
     NOT_UPLOADED: { title: "Complete your KYC", body: "Upload your Aadhaar card or your PAN card (one is enough). HR will verify it and activate your HRMS tracker access." },
-    PENDING: { title: "Your KYC verification is pending", body: "Your KYC verification is pending. HR will review your document and activate your HRMS tracker access once approved." },
+    PENDING: { title: "KYC Pending HR Approval", body: "Your KYC verification is pending. HR will review your document and activate your HRMS tracker access once approved." },
     REJECTED: { title: "Your KYC document was rejected", body: "HR could not accept the document you uploaded. See the reason below and upload a corrected Aadhaar or PAN. Your tracker access stays locked until HR approves it." },
     APPROVED: { title: "KYC approved", body: "Opening your dashboard..." },
   };
@@ -318,6 +335,12 @@ export default function OnboardingPage() {
               </ul>
             </div>
 
+            {kycMode && (data.kyc === "DRAFT" || (data.kyc === "REJECTED" && shownChecklist.some((c) => c.draft))) && (
+              <button type="button" data-testid="kyc-submit" disabled={submitting} onClick={() => void submitKyc()} className="w-full rounded-xl bg-indigo-600 px-5 py-3 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+                Submit for Verification
+              </button>
+            )}
+
             <p className="text-center text-xs text-slate-400">
               PDF, JPG, PNG or Word. Up to 10 MB each. Your documents are visible only
               to you and HR.
@@ -339,7 +362,7 @@ function ChecklistRow({
   onPick: (file: File) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const done = item.status === "APPROVED" || item.status === "SUBMITTED";
+  const done = item.status === "APPROVED" || item.status === "SUBMITTED" || item.draft === true;
 
   return (
     <li className="flex flex-wrap items-center gap-3 px-5 py-4">
@@ -379,10 +402,10 @@ function ChecklistRow({
 
       <span
         className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${
-          STATUS_CHIP[item.status] ?? "bg-[#E7F6F1] text-slate-500"
+          item.draft ? "bg-sky-50 text-sky-700" : (STATUS_CHIP[item.status] ?? "bg-[#E7F6F1] text-slate-500")
         }`}
       >
-        {STATUS_WORD[item.status] ?? item.status.toLowerCase()}
+        {item.draft ? "uploaded, not submitted" : (STATUS_WORD[item.status] ?? item.status.toLowerCase())}
       </span>
 
       <input

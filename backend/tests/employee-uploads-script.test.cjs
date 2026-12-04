@@ -34,9 +34,10 @@ const script = (a, env = {}) => spawnSync(process.execPath, [path.join(__dirname
   ok("running it again changes nothing", /0 requirement\(s\)/.test(script([]).stdout));
 
   console.log("## the employee flow");
-  const m0 = await mine(E1); ok("the employee sees the checklist with an upload possible on the standard documents", m0.items.filter((x) => x.uploadedByEmployee).length === 7 && m0.summary.required === 6, m0.summary);
+  const m0 = await mine(E1); ok("My Documents lists the five remaining documents (no Aadhaar or PAN, those are the KYC step) and 4 are required", m0.items.length === 6 && !m0.items.some((x) => /Aadhaar|PAN/.test(x.name)) && m0.items.filter((x) => x.uploadedByEmployee).length === 5 && m0.summary.required === 4, m0.summary);
   const up = await call("POST", "/onboarding/me/documents", E1.tok, { requirementId: await rid("Resume"), fileName: "resume.pdf", data: pdf("cv") });
-  ok("the employee uploads the Resume", up.s === 200, up);
+  ok("the employee uploads the Resume (a draft)", up.s === 200 && (await mine(E1)).items.find((x) => x.name === "Resume").status === "DRAFT", up);
+  const sb = await call("POST", "/onboarding/me/documents/submit", E1.tok, { scope: "DOCUMENTS" }); ok("Submit Documents sends it to HR", sb.s === 200 && sb.b.submitted === 1, sb);
   const m1 = await mine(E1), rs = m1.items.find((x) => x.name === "Resume");
   ok("it is listed with its file name and 'Pending HR Verification'", rs.fileName === "resume.pdf" && rs.statusLabel === "Pending HR Verification", rs);
   ok("the summary counts followed", m1.summary.submitted === 1, m1.summary);
@@ -52,7 +53,7 @@ const script = (a, env = {}) => spawnSync(process.execPath, [path.join(__dirname
   ok("HR rejects it with a reason", (await call("POST", `/onboarding/documents/${docId}/review`, HR.tok, { approve: false, rejectionReason: "Please upload a clearer copy" })).s === 200);
   const m2 = (await mine(E1)).items.find((x) => x.name === "Resume");
   ok("the employee sees Rejected and HR's reason", m2.status === "REJECTED" && /clearer copy/.test(m2.rejectionReason ?? ""), m2);
-  ok("the employee re-uploads a corrected file", (await call("POST", "/onboarding/me/documents", E1.tok, { requirementId: await rid("Resume"), fileName: "resume-v2.pdf", data: pdf("cv2") })).s === 200);
+  ok("the employee re-uploads a corrected file and submits it", (await call("POST", "/onboarding/me/documents", E1.tok, { requirementId: await rid("Resume"), fileName: "resume-v2.pdf", data: pdf("cv2") })).s === 200 && (await call("POST", "/onboarding/me/documents/submit", E1.tok, { scope: "DOCUMENTS" })).s === 200);
   const m3 = await mine(E1); ok("it is pending again with the new file, reason cleared", m3.items.find((x) => x.name === "Resume").fileName === "resume-v2.pdf" && m3.items.find((x) => x.name === "Resume").statusLabel === "Pending HR Verification");
   ok("HR approves it", (await call("POST", `/onboarding/documents/${docId}/review`, HR.tok, { approve: true })).s === 200);
   const m4 = await mine(E1); ok("it reads Approved and the counts moved (1 approved, 0 pending)", m4.items.find((x) => x.name === "Resume").statusLabel === "Approved" && m4.summary.verified === 1 && m4.summary.submitted === 0, m4.summary);

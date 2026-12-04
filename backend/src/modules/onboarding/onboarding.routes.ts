@@ -29,6 +29,8 @@ const MESSAGES: Record<string, { status: number; message: string }> = {
   WRONG_PASSWORD: { status: 400, message: "That current password isn't right." },
   BAD_CATEGORY: { status: 400, message: "Pick a valid document category." },
   REASON_REQUIRED: { status: 400, message: "Say why you're sending it back." },
+  NOTHING_TO_SUBMIT: { status: 400, message: "There is nothing to submit yet. Upload a document first." },
+  BAD_SCOPE: { status: 400, message: "Choose what to submit." },
   HR_UPLOADS_THIS: { status: 400, message: "HR uploads that document, not you." },
   EMPLOYEE_UPLOADS_THIS: { status: 400, message: "The employee uploads this document themselves. HR reviews it: verify it or reject it with a reason." },
   ALREADY_VERIFIED: { status: 409, message: "That document is already verified, so it cannot be replaced." },
@@ -68,6 +70,14 @@ const id = (v: unknown) => String(v);
 router.get("/me", async (req, res) => {
   try {
     res.json(await onboarding.getMyOnboarding(req.user!.userId));
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+router.post("/me/documents/submit", async (req, res) => {
+  try {
+    res.json(await onboarding.submitMyDocuments(req.user!.userId, req.body?.scope));
   } catch (e) {
     fail(res, e);
   }

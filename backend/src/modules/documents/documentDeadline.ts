@@ -30,10 +30,8 @@ export async function missingCounts(users: { id: string; platformId: string; tra
     // Still locked: the only thing owed is the KYC document (Aadhaar OR PAN, one is enough). The rest comes after HR approves it.
     if (u.trackerAccessEnabled === false) { out.set(u.id, kycDone.has(u.id) ? 0 : 1); continue; }
     const mine = reqs.filter((r) => r.platformId === u.platformId && isApplicable(scopes.get(r.id), types.get(u.id)));
-    // Aadhaar and PAN are one requirement together (either satisfies it).
-    const identity = mine.filter((r) => String(r.category) === "IDENTITY"), others = mine.filter((r) => String(r.category) !== "IDENTITY");
-    const identityMissing = identity.length > 0 && !identity.some((r) => have.get(u.id)?.has(r.id)) ? 1 : 0;
-    out.set(u.id, identityMissing + others.filter((r) => !have.get(u.id)?.has(r.id)).length);
+    // Aadhaar and PAN were the KYC step (already approved, or the person would still be locked): they are not part of My Documents.
+    out.set(u.id, mine.filter((r) => String(r.category) !== "IDENTITY" && !have.get(u.id)?.has(r.id)).length);
   }
   return out;
 }

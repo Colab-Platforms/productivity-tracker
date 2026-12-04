@@ -686,6 +686,8 @@ export async function getMyOnboarding(userId: string) {
       category: r.category,
       isMandatory: r.isMandatory,
       status: doc ? String(doc.status) : "REQUESTED",
+      // uploaded but not yet sent to HR (the employee still has to press Submit)
+      draft: !!doc && String(doc.status) === "REQUESTED" && !!doc.fileName,
       fileName: doc?.fileName ?? null,
       uploadedAt: doc?.uploadedAt ?? null,
       // Visible on purpose. Most onboarding frustration is not knowing why
@@ -697,7 +699,7 @@ export async function getMyOnboarding(userId: string) {
 
   // KYC state: Aadhaar OR PAN (one is enough). Approved unlocks the tracker; the screen shows what HR still has to do.
   const idDocs = checklist.filter((c) => c.category === "IDENTITY");
-  const kyc = idDocs.some((c) => c.status === "APPROVED") ? "APPROVED" : idDocs.some((c) => c.status === "SUBMITTED") ? "PENDING" : idDocs.some((c) => c.status === "REJECTED") ? "REJECTED" : "NOT_UPLOADED";
+  const kyc = idDocs.some((c) => c.status === "APPROVED") ? "APPROVED" : idDocs.some((c) => c.status === "SUBMITTED") ? "PENDING" : idDocs.some((c) => c.draft) ? "DRAFT" : idDocs.some((c) => c.status === "REJECTED") ? "REJECTED" : "NOT_UPLOADED";
   const mandatory = checklist.filter((c) => c.isMandatory);
   const done = mandatory.filter((c) => ["SUBMITTED", "APPROVED"].includes(c.status)).length;
 
@@ -760,19 +762,18 @@ export async function uploadMyDocument(
   let documentId: string;
   if (existing) {
     documentId = existing.id;
-    // Re-uploading after a rejection replaces the file and clears the review,
-    // so it goes back into HR's queue as new. The PREVIOUS file is NOT deleted (it stays in the private store) and what the record said
+    // An upload is a DRAFT (status REQUESTED with a file) until the employee presses Submit: only then does it reach HR's queue. Re-uploading after a
+    // rejection keeps HR's reason visible until it is submitted again. The PREVIOUS file is NOT deleted (it stays in the private store) and what the record said
     // before is written to the audit log, so the history of every submission and every verification is kept.
     await prisma.employeeDocument.update({
       where: { id: existing.id },
       data: {
         ...stored,
-        status: "SUBMITTED",
+        status: "REQUESTED",
         uploadedAt: new Date(),
         uploadedById: userId,
         reviewedById: null,
         reviewedAt: null,
-        rejectionReason: null,
         consentAcceptedAt: new Date(),
       },
     });
@@ -783,7 +784,7 @@ export async function uploadMyDocument(
         userId,
         requirementId: requirement.id,
         category: requirement.category,
-        status: "SUBMITTED",
+        status: "REQUESTED",
         ...stored,
         uploadedAt: new Date(),
         uploadedById: userId,
@@ -803,12 +804,42 @@ export async function uploadMyDocument(
     before: existing
       ? { status: String(existing.status), fileName: existing.fileName, uploadedAt: existing.uploadedAt?.toISOString() ?? null, reviewedAt: existing.reviewedAt?.toISOString() ?? null, rejectionReason: existing.rejectionReason }
       : undefined,
-    after: { status: "SUBMITTED", fileName: data.fileName ? String(data.fileName).slice(0, 160) : null },
+    after: { status: "DRAFT (uploaded, not yet submitted)", fileName: data.fileName ? String(data.fileName).slice(0, 160) : null },
   } as never);
 
   const status = await recomputeOnboarding(userId);
-  await tellHrSubmitted(user.platformId, userId, documentId, requirement.label, !!existing);
-  return { ok: true, onboardingStatus: status };
+  return { ok: true, draft: true, onboardingStatus: status };
+}
+
+/**
+ * The employee sends their uploaded drafts to HR. scope KYC = the Aadhaar / PAN (category IDENTITY) from the onboarding screen; DOCUMENTS = every other
+ * document from My Documents. Only the person's OWN drafts are touched (the id comes from the sign-in). Submitting clears an earlier rejection reason and
+ * tells HR once. Nothing here changes tracker access: only HR approving the KYC does that.
+ */
+export async function submitMyDocuments(userId: string, scopeIn: unknown) {
+  const scope = scopeIn === "KYC" ? "KYC" : scopeIn === "DOCUMENTS" ? "DOCUMENTS" : null;
+  if (!scope) throw new Error("BAD_SCOPE");
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, platformId: true } });
+  if (!user) throw new Error("NOT_FOUND");
+  const drafts = await prisma.employeeDocument.findMany({
+    where: { userId, status: "REQUESTED", fileName: { not: null }, ...notWarningLetter, category: scope === "KYC" ? { equals: "IDENTITY" as never } : { not: "IDENTITY" as never } },
+    select: { id: true, requirementId: true, status: true, fileName: true, rejectionReason: true },
+  });
+  if (drafts.length === 0) throw new Error("NOTHING_TO_SUBMIT");
+  const labels = new Map((await prisma.documentRequirement.findMany({ where: { id: { in: drafts.map((d) => d.requirementId).filter((x): x is string => !!x) } }, select: { id: true, label: true } })).map((r) => [r.id, r.label]));
+  // claim each draft (still a draft at the moment of the write), so a double click submits once
+  const claimed = await prisma.employeeDocument.updateMany({ where: { id: { in: drafts.map((d) => d.id) }, status: "REQUESTED" }, data: { status: "SUBMITTED", uploadedAt: new Date(), rejectionReason: null } });
+  if (claimed.count === 0) throw new Error("NOTHING_TO_SUBMIT");
+  const names = drafts.map((d) => (d.requirementId ? labels.get(d.requirementId) : null) ?? "a document");
+  auditNote({ recordType: "EmployeeDocument", targetUserId: userId, summary: `Submitted ${claimed.count} document${claimed.count === 1 ? "" : "s"} for HR verification (${scope === "KYC" ? "KYC" : "My Documents"}): ${names.join(", ")}`, after: { status: "SUBMITTED", documents: names } } as never);
+  const status = await recomputeOnboarding(userId);
+  try {
+    const who = await prisma.user.findUnique({ where: { id: userId }, select: { firstName: true, lastName: true } });
+    await notifyUsers({ platformId: user.platformId, userIds: await deciderIdsForCompany(user.platformId, userId), type: "DOCUMENT_SUBMITTED", title: scope === "KYC" ? "KYC submitted for verification" : "Documents submitted for review", body: `${who ? `${who.firstName} ${who.lastName}`.trim() : "An employee"} submitted ${names.join(", ")}.`, link: "/dashboard/documents", dedupeKey: `docsubmit:${userId}:${scope}:${Date.now()}` });
+  } catch (e) {
+    console.error("[documents] notify failed", e);
+  }
+  return { ok: true, submitted: claimed.count, scope, onboardingStatus: status };
 }
 
 // HR / Admin of the company are told a document is waiting for review (once per submission).

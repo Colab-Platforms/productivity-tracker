@@ -16,8 +16,10 @@ import { MyDocuments, Chip, card, date, readFile, useApi, viewFile, type Mine, t
 // Nothing is deleted when a requirement is switched off: submitted files are kept.
 // ---------------------------------------------------------------------------
 
-type Row = { id: string; company?: string | null; name: string; employeeCode: string | null; designation: string | null; employmentType: string | null; complete: boolean } & Summary;
-type Tracking = { totals: { people: number; withMissing: number; withPending: number; withRejected: number; complete: number }; teams: { id: string; name: string }[]; companies?: { id: string; name: string }[]; rows: Row[] };
+type Stage = "APPROVED" | "PENDING" | "REJECTED" | "NOT_SUBMITTED";
+type Row = { id: string; kyc: Stage; kycRequired?: boolean; remaining: Stage; company?: string | null; name: string; employeeCode: string | null; designation: string | null; employmentType: string | null; complete: boolean } & Summary;
+type StageCounts = { approved: number; pending: number; rejected: number; notSubmitted: number };
+type Tracking = { totals: { kyc?: StageCounts; remaining?: StageCounts; people: number; withMissing: number; withPending: number; withRejected: number; complete: number }; teams: { id: string; name: string }[]; companies?: { id: string; name: string }[]; rows: Row[] };
 type Checklist = Mine & { employee: { id: string; name: string; employeeCode: string | null; designation: string | null } };
 type Requirement = {
   id: string; category: string; label: string; helpText: string | null; isMandatory: boolean; uploadedByEmployee: boolean; isActive: boolean;
@@ -65,6 +67,11 @@ function DocumentsInner() {
 }
 
 // ---------------------------------------------------------------------------
+const STAGE_STYLE: Record<string, string> = { APPROVED: "bg-emerald-50 text-emerald-700", PENDING: "bg-amber-50 text-amber-700", REJECTED: "bg-red-50 text-red-600", NOT_SUBMITTED: "bg-slate-100 text-slate-600" };
+function StageChip({ kind, s, muted }: { kind: "kyc" | "docs"; s: Stage; muted?: boolean }) {
+  const label = kind === "kyc" ? { APPROVED: "KYC Approved", PENDING: "KYC Pending", REJECTED: "KYC Rejected", NOT_SUBMITTED: muted ? "Not required" : "KYC not submitted" }[s] : { APPROVED: "Documents Approved", PENDING: "Documents Pending", REJECTED: "Documents Rejected", NOT_SUBMITTED: "Not submitted" }[s];
+  return <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${muted && s === "NOT_SUBMITTED" ? "bg-slate-50 text-slate-400" : STAGE_STYLE[s]}`}>{label}</span>;
+}
 function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
   const [q, setQ] = useState("");
   const [dq, setDq] = useState("");
@@ -72,6 +79,11 @@ function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
   const [type, setType] = useState("");
   const [teamId, setTeamId] = useState("");
   const [companyId, setCompanyId] = useState("");
+  const [kyc, setKyc] = useState("");
+  const [remaining, setRemaining] = useState("");
+  const PAGE = 25;
+  // the page number belongs to the filters it was chosen under: any change of search or filter starts again on page 1
+  const [pg, setPg] = useState({ k: "", n: 0 });
   const [openId, setOpenId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -85,7 +97,13 @@ function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
   if (type) qs.set("employmentType", type);
   if (teamId) qs.set("teamId", teamId);
   if (companyId) qs.set("companyId", companyId);
+  if (kyc) qs.set("kyc", kyc);
+  if (remaining) qs.set("remaining", remaining);
   const t = useApi<Tracking>(`/documents/tracking?${qs.toString()}`, reload);
+  const page = pg.k === qs.toString() ? pg.n : 0;
+  const setPage = (n: number) => setPg({ k: qs.toString(), n });
+  const shownRows = t.data?.rows ?? [];
+  const lastPage = Math.max(0, Math.ceil(shownRows.length / PAGE) - 1);
   const tot = t.data?.totals;
   const filters: [string, string, number | undefined, string][] = [["", "Everyone", tot?.people, "bg-indigo-50 text-indigo-700"], ["missing", "Missing documents", tot?.withMissing, "bg-red-50 text-red-600"], ["pending", "Waiting for review", tot?.withPending, "bg-amber-50 text-amber-700"], ["rejected", "Has rejected", tot?.withRejected, "bg-red-50 text-red-600"], ["complete", "Complete", tot?.complete, "bg-emerald-50 text-emerald-700"]];
 
@@ -110,6 +128,16 @@ function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
             </select>
           </label>
         )}
+        <label className="text-xs text-slate-500">KYC
+          <select value={kyc} onChange={(e) => { setKyc(e.target.value); setPage(0); }} className="mt-1 block rounded-xl border border-indigo-100 bg-white px-3 py-2 text-sm text-slate-800" data-testid="kyc-filter">
+            <option value="">All</option><option value="PENDING">KYC Pending{tot?.kyc ? ` (${tot.kyc.pending})` : ""}</option><option value="APPROVED">KYC Approved{tot?.kyc ? ` (${tot.kyc.approved})` : ""}</option><option value="REJECTED">KYC Rejected{tot?.kyc ? ` (${tot.kyc.rejected})` : ""}</option><option value="NOT_SUBMITTED">KYC Not submitted{tot?.kyc ? ` (${tot.kyc.notSubmitted})` : ""}</option>
+          </select>
+        </label>
+        <label className="text-xs text-slate-500">Remaining documents
+          <select value={remaining} onChange={(e) => { setRemaining(e.target.value); setPage(0); }} className="mt-1 block rounded-xl border border-indigo-100 bg-white px-3 py-2 text-sm text-slate-800" data-testid="remaining-filter">
+            <option value="">All</option><option value="PENDING">Documents Pending{tot?.remaining ? ` (${tot.remaining.pending})` : ""}</option><option value="APPROVED">Documents Approved{tot?.remaining ? ` (${tot.remaining.approved})` : ""}</option><option value="REJECTED">Documents Rejected{tot?.remaining ? ` (${tot.remaining.rejected})` : ""}</option><option value="NOT_SUBMITTED">Not submitted{tot?.remaining ? ` (${tot.remaining.notSubmitted})` : ""}</option>
+          </select>
+        </label>
         <label className="text-xs text-slate-500">Team
           <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="mt-1 block rounded-xl border border-indigo-100 bg-white px-3 py-2 text-sm text-slate-800">
             <option value="">All teams</option>{t.data?.teams.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
@@ -122,12 +150,14 @@ function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
       {t.data && t.data.rows.length > 0 && (
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
-            <thead><tr className="text-xs text-slate-400"><th className="py-2 font-medium">Employee</th><th className="py-2 font-medium">Type</th><th className="py-2 text-right font-medium">Required</th><th className="py-2 text-right font-medium">Approved</th><th className="py-2 text-right font-medium">Pending HR Verification</th><th className="py-2 text-right font-medium">Rejected</th><th className="py-2 text-right font-medium">Not Uploaded</th><th className="py-2" /></tr></thead>
+            <thead><tr className="text-xs text-slate-400"><th className="py-2 font-medium">Employee</th><th className="py-2 font-medium">Type</th><th className="py-2 font-medium">KYC</th><th className="py-2 font-medium">Remaining documents</th><th className="py-2 text-right font-medium">Required</th><th className="py-2 text-right font-medium">Approved</th><th className="py-2 text-right font-medium">Pending HR Verification</th><th className="py-2 text-right font-medium">Rejected</th><th className="py-2 text-right font-medium">Not Uploaded</th><th className="py-2" /></tr></thead>
             <tbody className="divide-y divide-indigo-100">
-              {t.data.rows.map((r) => (
+              {t.data.rows.slice(page * PAGE, page * PAGE + PAGE).map((r) => (
                 <tr key={r.id} onClick={() => setOpenId(r.id)} className="cursor-pointer hover:bg-indigo-50/40">
                   <td className="py-3"><p className="font-medium text-slate-900">{r.name}</p><p className="text-xs text-slate-400">{r.employeeCode}{r.company && (t.data?.companies?.length ?? 0) > 1 ? ` · ${r.company}` : ""}</p></td>
                   <td className="py-3 text-slate-600">{typeLabel(r.employmentType)}</td>
+                  <td className="py-3"><StageChip kind="kyc" s={r.kyc} muted={r.kycRequired === false} /></td>
+                  <td className="py-3"><StageChip kind="docs" s={r.remaining} /></td>
                   <td className="py-3 text-right tabular-nums text-slate-600">{r.required}</td>
                   <td className="py-3 text-right tabular-nums text-emerald-700">{r.verified}</td>
                   <td className="py-3 text-right tabular-nums text-amber-700">{r.submitted}</td>
@@ -138,6 +168,16 @@ function TrackingTab({ reload, bump }: { reload: number; bump: () => void }) {
               ))}
             </tbody>
           </table>
+          <div data-testid="doc-paging" className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>Showing {page * PAGE + 1} to {Math.min(shownRows.length, page * PAGE + PAGE)} of {shownRows.length} employee{shownRows.length === 1 ? "" : "s"}</span>
+            {lastPage > 0 && (
+              <span className="flex items-center gap-2">
+                <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className="rounded-lg border border-indigo-100 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40">Previous</button>
+                <span>Page {page + 1} of {lastPage + 1}</span>
+                <button type="button" disabled={page >= lastPage} onClick={() => setPage(page + 1)} className="rounded-lg border border-indigo-100 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40">Next</button>
+              </span>
+            )}
+          </div>
         </div>
       )}
       {openId && <ChecklistModal userId={openId} onClose={() => setOpenId(null)} onChanged={bump} />}

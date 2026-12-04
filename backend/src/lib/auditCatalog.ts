@@ -136,6 +136,7 @@ const RULES: Rule[] = [
   { method: "POST", re: /^\/api\/tickets\/:id\/apply$/, module: "Attendance", action: "APPROVE", summary: "Applied an attendance correction ticket", recordType: "Ticket" },
 
   { method: "POST", re: /^\/api\/onboarding\/me\/documents$/, module: "Documents", action: "UPLOAD", summary: "Uploaded a document" },
+  { method: "POST", re: /^\/api\/onboarding\/me\/documents\/submit$/, module: "Documents", action: "SUBMIT", summary: "Submitted documents for HR verification" },
   { method: "POST", re: /^\/api\/onboarding\/me\/password$/, module: "Authentication", action: "PASSWORD", summary: "Changed their own password" },
   { method: "POST", re: /^\/api\/onboarding\/hires$/, module: "Employees", action: "CREATE", summary: "Added a joiner" },
   { method: "POST", re: /^\/api\/onboarding\/candidates\/:id\/documents$/, module: "Documents", action: "UPLOAD", summary: "Uploaded a document for a joiner", recordType: "User", targetIsId: true },

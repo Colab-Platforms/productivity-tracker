@@ -23,12 +23,14 @@ import { deadlineFor } from "./documentDeadline.js";
 export const EMPLOYMENT_TYPES = ["PERMANENT", "PROBATION", "CONTRACT", "INTERN"] as const;
 const STAFF = ["HR", "ADMIN"];
 
-export const STATUS_LABEL = { NOT_SUBMITTED: "Not Uploaded", SUBMITTED: "Pending HR Verification", VERIFIED: "Approved", REJECTED: "Rejected" } as const;
+export const STATUS_LABEL = { NOT_SUBMITTED: "Not Uploaded", DRAFT: "Uploaded: not submitted", SUBMITTED: "Pending HR Verification", VERIFIED: "Approved", REJECTED: "Rejected" } as const;
 type Status = keyof typeof STATUS_LABEL;
 
 // The existing workflow has REQUESTED/SUBMITTED/APPROVED/REJECTED; people see the four plain words.
-export function statusOf(doc: { status: unknown; storageKey?: string | null } | null | undefined): Status {
+export function statusOf(doc: { status: unknown; storageKey?: string | null; fileName?: string | null } | null | undefined): Status {
   if (!doc) return "NOT_SUBMITTED";
+  // Uploaded by the employee but not yet submitted to HR: a draft (REQUESTED with a file).
+  if (String(doc.status) === "REQUESTED" && (doc.fileName || doc.storageKey)) return "DRAFT";
   switch (String(doc.status)) {
     case "SUBMITTED": return "SUBMITTED";
     case "APPROVED": return "VERIFIED";
@@ -102,6 +104,7 @@ function checklist(
       required: required.length,
       verified: count("VERIFIED", required),
       submitted: count("SUBMITTED", items),
+      draft: count("DRAFT", items),
       rejected: count("REJECTED", items),
       missing: required.filter((i) => i.status === "NOT_SUBMITTED").length,
     },
@@ -125,7 +128,10 @@ export async function listMine(userId: string) {
   const type = types.get(userId) ?? null;
   // The 15-day joining-document deadline banner (null when it does not apply).
   const deadline = await deadlineFor(userId).catch(() => null);
-  return { employmentType: type, deadline, ...checklist(requirements, docs as unknown as Doc[], scopeBy, type) };
+  // Aadhaar and PAN belong to the one-time KYC step (the onboarding screen), not to My Documents. They are only hidden from this list: the files and
+  // their verification records stay exactly as they are, and HR still sees them in Employee Documents.
+  const notKyc = (c: unknown) => String(c) !== "IDENTITY";
+  return { employmentType: type, deadline, ...checklist(requirements.filter((r) => notKyc(r.category)), (docs as unknown as Doc[]).filter((d) => notKyc(d.category)), scopeBy, type) };
 }
 
 // --- HR / Admin --------------------------------------------------------------------------------
@@ -155,7 +161,7 @@ export async function documentHistory(viewerId: string, documentId: string) {
 
 export async function tracking(
   viewerId: string,
-  f: { q?: unknown; status?: unknown; employmentType?: unknown; teamId?: unknown; companyId?: unknown }
+  f: { q?: unknown; status?: unknown; employmentType?: unknown; teamId?: unknown; companyId?: unknown; kyc?: unknown; remaining?: unknown }
 ) {
   const v = await staff(viewerId);
   const q = String(f.q ?? "").trim().slice(0, 80);
@@ -163,6 +169,9 @@ export async function tracking(
   const wantType = String(f.employmentType ?? "");
   if (wantType && wantType !== "UNSPECIFIED" && !EMPLOYMENT_TYPES.includes(wantType as never)) throw new Error("BAD_EMPLOYMENT_TYPE");
   const teamId = f.teamId ? String(f.teamId) : "";
+  const STAGES = ["APPROVED", "PENDING", "REJECTED", "NOT_SUBMITTED"];
+  const wantKyc = String(f.kyc ?? ""), wantRemaining = String(f.remaining ?? "");
+  if ((wantKyc && !STAGES.includes(wantKyc)) || (wantRemaining && !STAGES.includes(wantRemaining))) throw new Error("BAD_STAGE");
 
   const owners = await ownerAdminIds(); // owners are not part of the employee document compliance list or its counts
   // Every company this HR/Admin acts on (own company, assigned companies, or all for top management), not only their own.
@@ -177,9 +186,9 @@ export async function tracking(
       ...(q ? { OR: [{ firstName: { contains: q, mode: "insensitive" as const } }, { lastName: { contains: q, mode: "insensitive" as const } }, { employeeCode: { contains: q, mode: "insensitive" as const } }] } : {}),
       ...(teamId ? { teamMemberships: { some: { teamId, isActive: true } } } : {}),
     },
-    select: { id: true, platformId: true, firstName: true, lastName: true, employeeCode: true, designation: true, status: true },
+    select: { id: true, platformId: true, firstName: true, lastName: true, employeeCode: true, designation: true, status: true, trackerAccessEnabled: true },
     orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
-    take: 1000,
+    take: 5000, // everyone: this is a safety ceiling, not a page size
   });
   const ids = users.map((u) => u.id);
   const companyIds = [...new Set(users.map((u) => u.platformId))];
@@ -201,7 +210,16 @@ export async function tracking(
     const type = types.get(u.id) ?? null;
     // Each person is judged against THEIR OWN company's list of required documents.
     const c = checklist(reqByCompany.get(u.platformId) ?? [], docsBy.get(u.id) ?? [], scopeBy, type);
+    // KYC (Aadhaar or PAN, one is enough) and the remaining documents, as two separate stages.
+    const idItems = c.items.filter((i) => i.category === "IDENTITY");
+    const kyc = idItems.some((i) => i.status === "VERIFIED") ? "APPROVED" : idItems.some((i) => i.status === "SUBMITTED") ? "PENDING" : idItems.some((i) => i.status === "REJECTED") ? "REJECTED" : "NOT_SUBMITTED";
+    const rest = c.items.filter((i) => i.category !== "IDENTITY" && i.uploadedByEmployee), restReq = rest.filter((i) => i.isMandatory);
+    const remaining = restReq.length > 0 && restReq.every((i) => i.status === "VERIFIED") ? "APPROVED" : rest.some((i) => i.status === "REJECTED") ? "REJECTED" : rest.some((i) => i.status === "SUBMITTED") ? "PENDING" : "NOT_SUBMITTED";
     return {
+      kyc,
+      // an established employee (tracker already open, no KYC on file) was never asked for KYC: shown as such, not as missing
+      kycRequired: !(u.trackerAccessEnabled && !idItems.some((i) => i.status !== "NOT_SUBMITTED")),
+      remaining,
       id: u.id,
       company: companyName.get(u.platformId) ?? null,
       companyId: u.platformId,
@@ -210,7 +228,7 @@ export async function tracking(
       designation: u.designation,
       employmentType: type,
       ...c.summary,
-      complete: c.summary.missing === 0 && c.summary.submitted === 0 && c.summary.rejected === 0,
+      complete: c.summary.missing === 0 && c.summary.submitted === 0 && c.summary.rejected === 0 && c.summary.draft === 0,
     };
   });
   if (wantType) rows = rows.filter((r) => (wantType === "UNSPECIFIED" ? !r.employmentType : r.employmentType === wantType));
@@ -221,11 +239,15 @@ export async function tracking(
     withRejected: rows.filter((r) => r.rejected > 0).length,
     complete: rows.filter((r) => r.complete).length,
   };
+  const stageCount = (key: "kyc" | "remaining", v: string) => rows.filter((r) => r[key] === v).length;
+  const stages = { kyc: { approved: stageCount("kyc", "APPROVED"), pending: stageCount("kyc", "PENDING"), rejected: stageCount("kyc", "REJECTED"), notSubmitted: stageCount("kyc", "NOT_SUBMITTED") }, remaining: { approved: stageCount("remaining", "APPROVED"), pending: stageCount("remaining", "PENDING"), rejected: stageCount("remaining", "REJECTED"), notSubmitted: stageCount("remaining", "NOT_SUBMITTED") } };
+  if (wantKyc) rows = rows.filter((r) => r.kyc === wantKyc);
+  if (wantRemaining) rows = rows.filter((r) => r.remaining === wantRemaining);
   if (wantStatus === "missing") rows = rows.filter((r) => r.missing > 0);
   if (wantStatus === "pending") rows = rows.filter((r) => r.submitted > 0);
   if (wantStatus === "rejected") rows = rows.filter((r) => r.rejected > 0);
   if (wantStatus === "complete") rows = rows.filter((r) => r.complete);
-  return { totals, teams, companies: companiesAll, rows };
+  return { totals: { ...totals, ...stages }, teams, companies: companiesAll, rows };
 }
 
 export async function employeeChecklist(viewerId: string, userId: string) {

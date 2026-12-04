@@ -9,17 +9,17 @@ import { API_BASE, apiGet, apiPost, getToken } from "@/lib/api";
 // same existing APIs (/documents/mine and /onboarding/me/documents); nothing about the documents or their rules changed.
 // ---------------------------------------------------------------------------
 
-export type Status = "NOT_SUBMITTED" | "SUBMITTED" | "VERIFIED" | "REJECTED";
+export type Status = "NOT_SUBMITTED" | "DRAFT" | "SUBMITTED" | "VERIFIED" | "REJECTED";
 export type Item = {
   requirementId: string; name: string; description: string | null; category: string; isMandatory: boolean; uploadedByEmployee: boolean;
   status: Status; statusLabel: string; documentId: string | null; fileName: string | null; uploadedAt: string | null;
   reviewedAt: string | null; reviewedBy: string | null; rejectionReason: string | null;
 };
 export type Archived = { documentId: string; name: string; fileName: string | null; uploadedAt: string | null; status: Status; statusLabel: string; reason: string };
-export type Summary = { required: number; verified: number; submitted: number; rejected: number; missing: number };
+export type Summary = { required: number; verified: number; submitted: number; draft?: number; rejected: number; missing: number };
 export type Deadline = { days: number; joinedOn: string; deadline: string; daysLeft: number; overdue: boolean; missing: number };
 export type Mine = { deadline?: Deadline | null; employmentType: string | null; items: Item[]; archived: Archived[]; summary: Summary };
-const STATUS_STYLE: Record<Status, string> = { NOT_SUBMITTED: "bg-slate-100 text-slate-600", SUBMITTED: "bg-amber-50 text-amber-700", VERIFIED: "bg-emerald-50 text-emerald-700", REJECTED: "bg-red-50 text-red-600" };
+const STATUS_STYLE: Record<Status, string> = { NOT_SUBMITTED: "bg-slate-100 text-slate-600", DRAFT: "bg-sky-50 text-sky-700", SUBMITTED: "bg-amber-50 text-amber-700", VERIFIED: "bg-emerald-50 text-emerald-700", REJECTED: "bg-red-50 text-red-600" };
 export const date = (s: string | null) => (s ? new Date(s).toLocaleDateString("en-US", { day: "2-digit", month: "short", year: "numeric" }) : "");
 
 export function useApi<T>(path: string | null, reload: number) {
@@ -78,7 +78,24 @@ export function MyDocuments() {
     setNotice("");
     try {
       await apiPost("/onboarding/me/documents", { requirementId: id, fileName: file.name, data: await readFile(file), mimeType: file.type });
-      setNotice("Uploaded. It is now Pending HR Verification: HR will review it.");
+      setNotice("Uploaded. It is saved as a draft: press Submit Documents below to send it to HR.");
+      setReload((n) => n + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  // Send the uploaded drafts to HR for verification (tracker access does not depend on this).
+  async function submitAll() {
+    if (busy) return;
+    setBusy("submit");
+    setError("");
+    setNotice("");
+    try {
+      const r = await apiPost<{ submitted: number }>("/onboarding/me/documents/submit", { scope: "DOCUMENTS" });
+      setNotice(`Submitted ${r.submitted} document${r.submitted === 1 ? "" : "s"} for HR verification. They now show Pending HR Verification.`);
       setReload((n) => n + 1);
     } catch (e) {
       setError((e as Error).message);
@@ -117,11 +134,11 @@ export function MyDocuments() {
                 </select>
               </label>
               <button type="button" disabled={!!busy || !target} onClick={() => { setUploadFor(target); picker.current?.click(); }} className="h-10 rounded-xl bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">Upload document</button>
-              <p className="text-xs text-slate-500">PDF, image or Word file, up to 10 MB. HR verifies it after you upload.</p>
+              <p className="text-xs text-slate-500">PDF, image or Word file, up to 10 MB. Uploads are drafts until you press Submit Documents below.</p>
             </div>
           )}
           <div className="flex flex-wrap gap-2 text-xs">
-            {([["Required", mine.data.summary.required, "bg-indigo-50 text-indigo-700"], ["Approved", mine.data.summary.verified, "bg-emerald-50 text-emerald-700"], ["Pending HR Verification", mine.data.summary.submitted, "bg-amber-50 text-amber-700"], ["Rejected", mine.data.summary.rejected, "bg-red-50 text-red-600"], ["Not Uploaded", mine.data.summary.missing, "bg-slate-100 text-slate-600"]] as const).map(([l, n, c]) => (
+            {([["Required", mine.data.summary.required, "bg-indigo-50 text-indigo-700"], ["Approved", mine.data.summary.verified, "bg-emerald-50 text-emerald-700"], ["Pending HR Verification", mine.data.summary.submitted, "bg-amber-50 text-amber-700"], ["Not submitted", mine.data.summary.draft ?? 0, "bg-sky-50 text-sky-700"], ["Rejected", mine.data.summary.rejected, "bg-red-50 text-red-600"], ["Not Uploaded", mine.data.summary.missing, "bg-slate-100 text-slate-600"]] as const).map(([l, n, c]) => (
               <span key={l} className={`rounded-full px-3 py-1 font-medium ${c}`}>{l} {n}</span>
             ))}
           </div>
@@ -155,6 +172,21 @@ export function MyDocuments() {
               </div>
             ))}
           </div>
+          {mine.data.items.some((i) => i.uploadedByEmployee) && (() => {
+            const drafts = mine.data!.items.filter((i) => i.status === "DRAFT").length;
+            const todo = mine.data!.items.filter((i) => i.isMandatory && i.uploadedByEmployee && (i.status === "NOT_SUBMITTED" || i.status === "REJECTED"));
+            return (
+              <div data-testid="submit-docs" className="mt-5 rounded-xl bg-[#F3F7F6] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 text-sm text-slate-600">
+                    {drafts > 0 ? <p>{drafts} document{drafts === 1 ? "" : "s"} uploaded and ready to send to HR.</p> : <p>Upload your documents above, then submit them for HR verification.</p>}
+                    {todo.length > 0 ? <p className="mt-0.5 text-xs text-slate-500">Required, still to upload: {todo.map((i) => i.name).join(", ")}. The optional relieving letter never blocks submission. You can submit what you have now and the rest later.</p> : <p className="mt-0.5 text-xs text-emerald-700">All required documents are uploaded.</p>}
+                  </div>
+                  <button type="button" disabled={drafts === 0 || !!busy} onClick={() => void submitAll()} className="h-10 shrink-0 rounded-xl bg-indigo-600 px-5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">Submit Documents</button>
+                </div>
+              </div>
+            );
+          })()}
           {mine.data.archived.length > 0 && (
             <details className="mt-5 rounded-2xl border border-indigo-100 px-4 py-3 text-sm">
               <summary className="cursor-pointer text-slate-600">Documents you submitted that are no longer asked for ({mine.data.archived.length})</summary>

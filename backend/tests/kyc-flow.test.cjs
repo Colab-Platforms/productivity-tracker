@@ -16,6 +16,7 @@ const pdf = (t) => "data:application/pdf;base64," + Buffer.from("%PDF-1.4 " + t)
   const mk = async (code, role, o = {}) => { await q(`insert into users (id,"platformId",email,"passwordHash","firstName","lastName","employeeCode",role,status,"mustChangePassword","trackerAccessEnabled","onboardingStatus","dateOfJoining","createdAt","updatedAt") values (gen_random_uuid(),$1,$2,$3,$4,'Kyc',$4,$5,'ACTIVE',$6,$7,$8::"OnboardingStatus",'2026-12-01',now(),now())`, [P, code.toLowerCase() + "@kyc.test", hash, code, role, o.pw ?? false, o.access ?? false, o.onb ?? "OFFER_SENT"]); const id = (await q(`select id from users where "employeeCode"=$1`, [code]))[0].id; const r = await (await fetch(API + "/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: code, password: "Kyc@12345678" }) })).json(); return { id, tok: r.token }; };
   const N1 = await mk("KYC-N1", "EMPLOYEE"), N2 = await mk("KYC-N2", "EMPLOYEE"), OLD = await mk("KYC-OLD", "EMPLOYEE", { access: true, onb: "ACTIVE" }), HR = await mk("KYC-HR", "HR", { access: true, onb: "ACTIVE" }), AD = await mk("KYC-AD", "ADMIN", { access: true, onb: "ACTIVE" }), PW = await mk("KYC-PW", "EMPLOYEE", { pw: true });
   const up = (u, label, name = "f.pdf") => call("POST", "/onboarding/me/documents", u.tok, { requirementId: rq[label], fileName: name, data: pdf(label + name) });
+  const sub = (u, scope) => call("POST", "/onboarding/me/documents/submit", u.tok, { scope });
   const kyc = async (u) => (await call("GET", "/onboarding/me", u.tok)).b?.kyc;
   const docOf = async (u, label) => (await q(`select id from employee_documents where "userId"=$1 and "requirementId"=$2`, [u.id, rq[label]]))[0]?.id;
   const flag = async (u) => (await q(`select "trackerAccessEnabled" t from users where id=$1`, [u.id]))[0].t;
@@ -31,6 +32,14 @@ const pdf = (t) => "data:application/pdf;base64," + Buffer.from("%PDF-1.4 " + t)
 
   console.log("## 2. KYC upload");
   ok("the employee uploads an Aadhaar", (await up(N1, "Aadhaar card", "aadhaar.pdf")).s === 200);
+  ok("an upload is only a DRAFT: KYC reads DRAFT, not pending", (await kyc(N1)) === "DRAFT");
+  ok("HR sees it as uploaded but not submitted (not in the pending queue)", (await call("GET", `/documents/employees/${N1.id}`, HR.tok)).b.items.find((x) => x.name === "Aadhaar card").status === "DRAFT");
+  ok("submitting with nothing uploaded is refused", (await sub(N2, "KYC")).s === 400);
+  ok("submitting needs a valid scope", (await sub(N1, "EVERYTHING")).s === 400);
+  ok("tracker stays locked even with the draft", (await call("POST", "/tracker/clock-in", N1.tok, {})).s === 403);
+  const subK = await sub(N1, "KYC"); ok("Submit for Verification: one document sent", subK.s === 200 && subK.b.submitted === 1, subK);
+  ok("HR was notified once", (await q(`select count(*)::int n from notifications where "userId"=$1 and type='DOCUMENT_SUBMITTED' and title like 'KYC submitted%'`, [HR.id]))[0].n === 1);
+  ok("a second press sends nothing more (already submitted)", (await sub(N1, "KYC")).s === 400);
   ok("KYC reads PENDING and the file name is shown", (await kyc(N1)) === "PENDING" && (await call("GET", "/onboarding/me", N1.tok)).b.checklist.find((c) => c.label === "Aadhaar card").fileName === "aadhaar.pdf");
   ok("still locked while pending", (await call("POST", "/tracker/clock-in", N1.tok, {})).s === 403 && (await flag(N1)) === false);
   ok("uploading the photograph does not unlock anything", (await up(N1, "Passport photograph", "photo.pdf")).s === 200 && (await flag(N1)) === false);
@@ -44,7 +53,8 @@ const pdf = (t) => "data:application/pdf;base64," + Buffer.from("%PDF-1.4 " + t)
   const rej = (await call("GET", "/onboarding/me", N1.tok)).b;
   ok("the employee sees REJECTED and the reason after sign-in", rej.kyc === "REJECTED" && /blurred/.test(rej.checklist.find((c) => c.label === "Aadhaar card").rejectionReason ?? ""), rej.kyc);
   ok("tracker stays locked after a rejection", (await call("POST", "/tracker/clock-in", N1.tok, {})).s === 403);
-  ok("the employee re-uploads a corrected file", (await up(N1, "Aadhaar card", "aadhaar-2.pdf")).s === 200 && (await kyc(N1)) === "PENDING");
+  ok("the employee re-uploads a corrected file: a draft again, HR's reason still visible", (await up(N1, "Aadhaar card", "aadhaar-2.pdf")).s === 200 && (await kyc(N1)) === "DRAFT" && /blurred/.test((await call("GET", "/onboarding/me", N1.tok)).b.checklist.find((c) => c.label === "Aadhaar card").rejectionReason ?? ""));
+  ok("the employee submits it: pending, reason cleared", (await sub(N1, "KYC")).s === 200 && (await kyc(N1)) === "PENDING" && !((await call("GET", "/onboarding/me", N1.tok)).b.checklist.find((c) => c.label === "Aadhaar card").rejectionReason));
   ok("HR approves the KYC", (await call("POST", `/onboarding/documents/${aId}/review`, HR.tok, { approve: true })).s === 200);
   ok("the tracker unlocks and the flag persists in the database", (await flag(N1)) === true && (await kyc(N1)) === "APPROVED");
 
@@ -57,19 +67,29 @@ const pdf = (t) => "data:application/pdf;base64," + Buffer.from("%PDF-1.4 " + t)
 
   console.log("## 5. Remaining documents are independent");
   const pId = await docOf(N1, "Passport photograph");
+  ok("the photograph is a draft until submitted; Submit Documents sends it (KYC scope untouched)", (await sub(N1, "DOCUMENTS")).b?.submitted === 1);
   ok("HR rejects the photograph with a reason", (await call("POST", `/onboarding/documents/${pId}/review`, HR.tok, { approve: false, rejectionReason: "Plain background please" })).s === 200);
   ok("the tracker stays open", (await flag(N1)) === true && (await call("GET", "/tasks", N1.tok)).s === 200);
-  ok("the employee sees the reason in My Documents and re-uploads", /Plain background/.test((await call("GET", "/documents/mine", N1.tok)).b.items.find((x) => x.name === "Passport photograph").rejectionReason ?? "") && (await up(N1, "Passport photograph", "photo2.pdf")).s === 200);
+  ok("the employee sees the reason in My Documents and re-uploads", /Plain background/.test((await call("GET", "/documents/mine", N1.tok)).b.items.find((x) => x.name === "Passport photograph").rejectionReason ?? "") && (await up(N1, "Passport photograph", "photo2.pdf")).s === 200 && (await sub(N1, "DOCUMENTS")).s === 200);
   ok("HR approves the photograph on its own", (await call("POST", `/onboarding/documents/${pId}/review`, HR.tok, { approve: true })).s === 200);
-  ok("the Resume can be uploaded after KYC", (await up(N1, "Resume", "cv.pdf")).s === 200);
-  const sum = (await call("GET", "/documents/mine", N1.tok)).b.summary; ok("summary counts follow (approved 2, pending 1)", sum.verified === 2 && sum.submitted === 1, sum);
+  ok("the Resume can be uploaded after KYC and is submitted", (await up(N1, "Resume", "cv.pdf")).s === 200 && (await sub(N1, "DOCUMENTS")).s === 200);
+  const sum = (await call("GET", "/documents/mine", N1.tok)).b.summary; ok("summary counts follow (KYC no longer counted: photo approved 1, resume pending 1)", sum.verified === 1 && sum.submitted === 1, sum);
+
+  console.log("## 5b. My Documents shows only the remaining documents; KYC files are kept");
+  const md = (await call("GET", "/documents/mine", N1.tok)).b;
+  ok("the employee's My Documents has no Aadhaar or PAN", !md.items.some((x) => /Aadhaar|PAN/.test(x.name)) && md.items.map((x) => x.name).sort().join() === "Passport photograph,Resume", md.items.map((x) => x.name));
+  ok("nor in the archive list", !md.archived.some((x) => /Aadhaar|PAN/.test(x.name)), md.archived);
+  ok("the approved KYC file and its verification record are untouched", (await q(`select status::text s, "reviewedById" r, "fileName" f from employee_documents where id=$1`, [aId]))[0].s === "APPROVED" && (await q(`select count(*)::int n from employee_documents where id=$1 and "reviewedById" is not null`, [aId]))[0].n === 1);
+  ok("HR still sees the KYC document in the employee's checklist", (await call("GET", `/documents/employees/${N1.id}`, HR.tok)).b.items.some((x) => x.name === "Aadhaar card" && x.statusLabel === "Approved"));
+  ok("an existing employee (no KYC history) also sees only the remaining documents", !(await call("GET", "/documents/mine", OLD.tok)).b.items.some((x) => /Aadhaar|PAN/.test(x.name)));
 
   console.log("## 6. PAN alone is enough");
-  ok("N2 uploads only a PAN", (await up(N2, "PAN card", "pan.pdf")).s === 200 && (await flag(N2)) === false);
+  ok("N2 uploads only a PAN and submits it", (await up(N2, "PAN card", "pan.pdf")).s === 200 && (await sub(N2, "KYC")).s === 200 && (await flag(N2)) === false);
   ok("HR approves it and the tracker unlocks", (await call("POST", `/onboarding/documents/${await docOf(N2, "PAN card")}/review`, HR.tok, { approve: true })).s === 200 && (await flag(N2)) === true);
   ok("clock-in works for N2", (await call("POST", "/tracker/clock-in", N2.tok, {})).s === 200);
 
   console.log("## 7. Privacy and other roles");
+  ok("submitting only ever touches the caller's own drafts", (await up(OLD, "Passport photograph", "old.pdf")).s === 200 && (await sub(N2, "DOCUMENTS")).s === 400 && (await q(`select status::text s from employee_documents where "userId"=$1`, [OLD.id]))[0].s === "REQUESTED");
   ok("another employee cannot download N1's document", (await call("GET", `/onboarding/documents/${aId}/file`, N2.tok)).s >= 400);
   ok("N2's checklist does not list N1's files", !(await call("GET", "/onboarding/me", N2.tok)).b.checklist.some((c) => c.fileName === "aadhaar-2.pdf"));
   ok("an existing active employee works as before", (await call("POST", "/tracker/clock-in", OLD.tok, {})).s === 200 && (await call("GET", "/tasks", OLD.tok)).s === 200);

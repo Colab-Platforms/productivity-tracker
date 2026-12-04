@@ -11,6 +11,7 @@ const MESSAGES: Record<string, { status: number; message: string }> = {
   NOT_ALLOWED: { status: 403, message: "Only HR and Admin can do that." },
   NOT_FOUND: { status: 404, message: "That employee was not found." },
   USER_NOT_FOUND: { status: 404, message: "User not found." },
+  BAD_STAGE: { status: 400, message: "Choose Approved, Pending, Rejected or Not submitted." },
   BAD_EMPLOYMENT_TYPE: { status: 400, message: "Employment type must be permanent, probation, contract or intern." },
   FEATURE_UNAVAILABLE: { status: 503, message: "This needs a database update that has not been applied yet." },
 };
@@ -42,7 +43,7 @@ router.use(requireAuth);
 router.get("/mine", run((req) => documents.listMine(uid(req))));
 
 // HR / Admin (the service checks the role and the company).
-router.get("/tracking", run((req) => documents.tracking(uid(req), { q: req.query.q, status: req.query.status, employmentType: req.query.employmentType, teamId: req.query.teamId, companyId: req.query.companyId })));
+router.get("/tracking", run((req) => documents.tracking(uid(req), { q: req.query.q, status: req.query.status, employmentType: req.query.employmentType, teamId: req.query.teamId, companyId: req.query.companyId, kyc: req.query.kyc, remaining: req.query.remaining })));
 router.get("/history/:id", run((req) => documents.documentHistory(uid(req), String(req.params.id))));
 router.get("/employees/:userId", run((req) => documents.employeeChecklist(uid(req), String(req.params.userId))));
 router.post("/employees/:userId/employment-type", run((req) => documents.setEmploymentType(uid(req), String(req.params.userId), req.body?.employmentType)));
