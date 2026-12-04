@@ -60,7 +60,7 @@ const DEFAULT_REQUIREMENTS: {
   { category: "EDUCATION", label: "Highest degree certificate", helpText: "Degree or provisional certificate", isMandatory: true, uploadedByEmployee: true },
   { category: "BANKING", label: "Cancelled cheque or bank passbook", helpText: "Name, account number and IFSC must be readable", isMandatory: true, uploadedByEmployee: true },
   { category: "EMPLOYMENT", label: "Relieving letter from previous employer", helpText: "Skip if this is your first job", isMandatory: false, uploadedByEmployee: true },
-  { category: "RESUME", label: "Resume", helpText: "Uploaded by HR â€” unlocks tracker access", isMandatory: true, uploadedByEmployee: false },
+  { category: "RESUME", label: "Resume", helpText: "Your latest resume (PDF or Word)", isMandatory: true, uploadedByEmployee: true },
   { category: "CONTRACT", label: "Employment contract", helpText: "Uploaded by HR", isMandatory: false, uploadedByEmployee: false },
 ];
 
