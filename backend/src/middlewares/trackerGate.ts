@@ -1,3 +1,4 @@
+import { trackerOpen } from "../lib/trackerAccess.js";
 // ===========================================================================
 // TRACKER GATE
 //
@@ -42,7 +43,7 @@ export async function requireTrackerAccess(
       });
     }
 
-    if (!user.trackerAccessEnabled) {
+    if (!trackerOpen(user)) {
       return res.status(403).json({
         error: "Your onboarding isn't complete yet, so the tracker is locked.",
         code: "ONBOARDING_INCOMPLETE",

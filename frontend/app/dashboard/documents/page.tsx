@@ -220,8 +220,8 @@ function ChecklistModal({ userId, onClose, onChanged }: { userId: string; onClos
                   <p className="text-sm font-medium text-slate-900">{i.name} <span className="ml-1 text-xs font-normal text-slate-400">{i.isMandatory ? "Required" : "Optional"}{i.uploadedByEmployee ? "" : " · HR uploads"}</span></p>
                   <div className="flex items-center gap-2">
                     <Chip s={i.status} label={i.statusLabel} />
-                    {/* Employees upload their own documents. HR can upload only the documents that are HR's own (for example a signed contract). */}
-                    {!i.uploadedByEmployee && <button disabled={busy} onClick={() => { setUploadFor(i.requirementId); picker.current?.click(); }} className="rounded-lg border border-indigo-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">{i.documentId ? "Replace" : "Upload"}</button>}
+                    {/* HR uploads the employee's documents (an HR upload is approved straight away); the employee may also upload their own. */}
+                    <button disabled={busy} onClick={() => { setUploadFor(i.requirementId); picker.current?.click(); }} className="rounded-lg border border-indigo-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">{i.documentId ? "Replace" : "Upload"}</button>
                     {i.documentId && i.fileName && <button onClick={() => viewFile(i.documentId as string).catch((e: Error) => setErr(e.message))} className="rounded-lg border border-indigo-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">View</button>}
                     {i.documentId && i.status === "SUBMITTED" && (
                       <>
@@ -231,7 +231,7 @@ function ChecklistModal({ userId, onClose, onChanged }: { userId: string; onClos
                     )}
                   </div>
                 </div>
-                {i.status === "NOT_SUBMITTED" && i.uploadedByEmployee && <p className="mt-1 text-xs text-slate-500">Not uploaded yet. The employee uploads this document from My Profile.</p>}
+                {i.status === "NOT_SUBMITTED" && i.uploadedByEmployee && <p className="mt-1 text-xs text-slate-500">Not uploaded yet. Upload it here, or the employee can upload it from My Profile.</p>}
                 {i.documentId && i.fileName && (
                   <p className="mt-1 text-xs text-slate-500">
                     {i.fileName} · uploaded {date(i.uploadedAt)}{i.reviewedAt ? ` · ${i.status === "VERIFIED" ? "approved" : "reviewed"} ${date(i.reviewedAt)}${i.reviewedBy ? ` by ${i.reviewedBy}` : ""}` : ""}

@@ -1,3 +1,4 @@
+import { trackerOpen } from "../../lib/trackerAccess.js";
 import bcrypt from "bcryptjs";
 import { isBlockedStatus } from "../../lib/userStatus.js";
 import { isOwnerAdmin } from "../../lib/owner.js";
@@ -129,7 +130,8 @@ function publicUser(user: any) {
     status: user.status,
     designation: user.designation,
     onboardingStatus: user.onboardingStatus,
-    trackerAccessEnabled: user.trackerAccessEnabled,
+    // What the app acts on: documents do not lock the tracker (see lib/trackerAccess.ts).
+    trackerAccessEnabled: trackerOpen(user),
         // The frontend can't route someone to the change-password screen if it
     // doesn't know they need it.
     mustChangePassword: user.mustChangePassword,

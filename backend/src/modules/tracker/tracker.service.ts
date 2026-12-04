@@ -1,3 +1,4 @@
+import { trackerOpen } from "../../lib/trackerAccess.js";
 import { pauseRunningTasks, resumePausedTasks } from "../tasks/tasks.meetingPause.js";
 import { prisma } from "../../lib/prisma.js";
 import { NOT_ADMIN, withoutAdmins } from "../../lib/tracked.js";
@@ -65,7 +66,7 @@ export async function getContext(userId: string, opts: { ignoreLock?: boolean } 
   });
 
   if (!user) throw new Error("USER_NOT_FOUND");
-  if (!user.trackerAccessEnabled && !opts.ignoreLock) throw new Error("TRACKER_LOCKED");
+  if (!trackerOpen(user) && !opts.ignoreLock) throw new Error("TRACKER_LOCKED");
 
   const team = user.teamMemberships[0]?.team ?? null;
   const config = team?.config ?? null;

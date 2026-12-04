@@ -1,3 +1,4 @@
+import { trackerOpen } from "../../lib/trackerAccess.js";
 import { prisma } from "../../lib/prisma.js";
 import { NOT_ADMIN } from "../../lib/tracked.js";
 import { awayOf } from "./activityClass.js";
@@ -285,7 +286,7 @@ export async function generateAlerts() {
     for (const m of members) {
       if (clockedIn.has(m.userId)) continue;
       if (onLeave.has(m.userId)) continue;
-      if (!m.user.trackerAccessEnabled) continue;
+      if (!trackerOpen(m.user)) continue;
       if (m.user.status !== "ACTIVE") continue;
 
       const shift = m.team.shift ?? m.user.shift;

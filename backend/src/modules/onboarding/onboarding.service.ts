@@ -322,8 +322,8 @@ export async function createHire(
         dateOfJoining: data.dateOfJoining ? parseIsoDay(data.dateOfJoining) : null,
         shiftId: data.shiftId || null,
         onboardingStatus: "OFFER_SENT",
-        // The gate stays shut until the resume is on file.
-        trackerAccessEnabled: false,
+        // Documents no longer lock the tracker: the joiner can clock in once they have set their own password.
+        trackerAccessEnabled: true,
         mustChangePassword: true, // the joiner must replace the HR-chosen temporary password
       },
       select: { id: true, employeeCode: true, email: true, firstName: true, lastName: true },
@@ -897,19 +897,20 @@ export async function uploadForCandidate(
   const viewer = await actor(viewerId);
   assertStaff(String(viewer.role));
   await samePlatformOrOwner(viewerId, viewer.platformId, userId);
+  // The document belongs to the EMPLOYEE's company (HR may act across companies).
+  const target = await prisma.user.findUnique({ where: { id: userId }, select: { platformId: true } });
+  if (!target) throw new Error("NOT_FOUND");
 
   const requirement = await prisma.documentRequirement.findUnique({
     where: { id: data.requirementId },
     select: { id: true, platformId: true, category: true, uploadedByEmployee: true },
   });
-  if (!requirement || requirement.platformId !== viewer.platformId) {
+  if (!requirement || requirement.platformId !== target.platformId) {
     throw new Error("NOT_FOUND");
   }
-  // Employees upload their own documents. HR only uploads the ones that are HR's own (for example a signed contract).
-  if (requirement.uploadedByEmployee) throw new Error("EMPLOYEE_UPLOADS_THIS");
 
   const stored = await saveUpload({
-    platformId: viewer.platformId,
+    platformId: target.platformId,
     folder: "documents",
     originalName: data.fileName,
     data: data.data,
@@ -940,7 +941,7 @@ export async function uploadForCandidate(
   } else {
     await prisma.employeeDocument.create({
       data: {
-        platformId: viewer.platformId,
+        platformId: target.platformId,
         userId,
         requirementId: requirement.id,
         category: requirement.category,

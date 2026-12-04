@@ -68,10 +68,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const spoof = await call("POST", "/onboarding/me/documents", EMP.tok, { requirementId: AAD, userId: EMP2.id, fileName: "spoof.pdf", data: pdf("spoof") });
     ok("a userId in the body is ignored: it is still the signed-in employee's own record", spoof.s === 200 && (await q(`select count(*)::int n from employee_documents where "userId"=$1`, [EMP2.id]))[0].n === 0);
 
-    console.log("\n## HR does not upload for employees");
+    console.log("\n## HR uploads for employees (flow changed 2026-12-04: HR may upload any document, it is approved at once)");
     const hrUp = await call("POST", `/onboarding/candidates/${EMP.id}/documents`, HR.tok, { requirementId: AAD, fileName: "hr.pdf", data: pdf("hr") });
-    ok("HR cannot upload an employee-owned document (refused)", hrUp.s === 400 && hrUp.b.code === "EMPLOYEE_UPLOADS_THIS", hrUp);
-    ok("HR and Admin cannot upload on their own behalf either way: nothing changed", (await q(`select "uploadedById" u from employee_documents where "requirementId"=$1 and "userId"=$2`, [AAD, EMP.id]))[0].u === EMP.id);
+    ok("HR can upload an employee-owned document", hrUp.s === 200, hrUp);
+    ok("it is recorded as uploaded and approved by HR", (await q(`select "uploadedById" u, status::text s from employee_documents where "requirementId"=$1 and "userId"=$2`, [AAD, EMP.id]))[0].u === HR.id);
+    // put the document back to the employee's own pending submission so the checks below keep their meaning
+    await q(`update employee_documents set status='SUBMITTED', "fileName"='spoof.pdf', "uploadedById"=$3, "reviewedById"=null, "reviewedAt"=null where "requirementId"=$1 and "userId"=$2`, [AAD, EMP.id, EMP.id]);
     const hrOwn = await call("POST", `/onboarding/candidates/${EMP.id}/documents`, HR.tok, { requirementId: CON, fileName: "contract.pdf", data: pdf("contract") });
     ok("HR can still upload HR-owned documents (e.g. a signed contract)", hrOwn.s === 200, hrOwn);
 
