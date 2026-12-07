@@ -52,3 +52,20 @@ export async function notesReady(): Promise<boolean> {
   }
   return notesValue;
 }
+
+let acksValue = false;
+let acksCheckedAt = 0;
+/** Is the acknowledgement table there (migration 20261207100000)? Without it nothing is hidden and "mark as noticed" answers "not switched on yet". */
+export async function acksReady(): Promise<boolean> {
+  if (acksValue) return true;
+  if (Date.now() - acksCheckedAt < 15_000) return false;
+  acksCheckedAt = Date.now();
+  try {
+    await prisma.$queryRaw`select 1 from "repetition_flag_acks" limit 1`;
+    acksValue = true;
+  } catch (e) {
+    if (!/repetition_flag_acks/.test(e instanceof Error ? e.message : "") && (e as { code?: unknown })?.code !== "P2021") throw e;
+    acksValue = false;
+  }
+  return acksValue;
+}

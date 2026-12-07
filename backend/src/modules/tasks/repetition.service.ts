@@ -9,7 +9,7 @@ import { manageableUserIds, userContext } from "./tasks.service.js";
 import { scanPeople } from "./repetition.detect.js";
 import { canMove, checkNote, checkSettings, isOpen, STATUSES, STATUS_LABEL, type FlagStatus } from "./repetition.logic.js";
 import { actionsFor, canSee, commentFor, eventNoteVisible, eventVisible, OUTCOME_TEXT, viewerOf, type EventKind, type NoteKind, type Viewer, type Visibility } from "./repetition.access.js";
-import { loadSettings, notesReady, repetitionReady } from "./repetition.store.js";
+import { acksReady, loadSettings, notesReady, repetitionReady } from "./repetition.store.js";
 
 const fullName = (u: { firstName: string; lastName: string } | null | undefined) => (u ? `${u.firstName} ${u.lastName}`.trim() : "");
 const day = (d: Date) => d.toISOString().slice(0, 10);
@@ -94,7 +94,24 @@ export async function listFlags(viewerId: string, q: { status?: string; userId?:
   const escalatedAdmin = rows.filter((r) => r.escalatedToAdmin).length;
   const wanted = status === "all" ? rows : status === "open" ? rows.filter((r) => r.open) : status === "escalatedAdmin" ? rows.filter((r) => r.escalatedToAdmin) : rows.filter((r) => r.status === status);
   rows = wanted;
-  return { ready: true, flags: rows, counts: { open: all.filter((f) => isOpen(f.status)).length, all: all.length, escalatedAdmin }, mode, notesReady: await notesReady() };
+  // "noticed" by the person: only the person's OWN list is marked (the flag itself, its status and its history are never changed)
+  let acksOn = false;
+  if (q.own && (await acksReady())) {
+    acksOn = true;
+    const acked = new Set((await prisma.$queryRaw<{ flagId: string }[]>`select "flagId" from "repetition_flag_acks" where "userId" = ${viewerId}::uuid`).map((r) => r.flagId));
+    rows = rows.map((r) => ({ ...r, noticed: acked.has(r.id) })) as typeof rows;
+  }
+  return { ready: true, acksReady: acksOn, flags: rows, counts: { open: all.filter((f) => isOpen(f.status)).length, all: all.length, escalatedAdmin }, mode, notesReady: await notesReady() };
+}
+
+/** The person marks THEIR OWN alert as noticed: it leaves their active list but stays in the history (nothing is deleted, the status is untouched). */
+export async function markNoticed(viewerId: string, id: string) {
+  await ready();
+  if (!(await acksReady())) throw new Error("FEATURES_NOT_READY");
+  const f = await prisma.repetitionFlag.findFirst({ where: { id, userId: viewerId }, select: { id: true } }); // only an alert about yourself
+  if (!f) throw new Error("NOT_FOUND");
+  await prisma.$executeRaw`insert into "repetition_flag_acks" ("flagId", "userId") values (${id}::uuid, ${viewerId}::uuid) on conflict do nothing`;
+  return { ok: true };
 }
 
 export type TimelineItem = { id: string; at: string; by: string; kind: string; from?: string | null; to?: string | null; note: string | null; visibility?: Visibility; own?: boolean };
