@@ -32,10 +32,6 @@ import AssignedToMe from "../_assigned/AssignedToMe";
 import AssignedByMe from "../_assigned/AssignedByMe";
 import AssignTasks from "../_assigned/AssignTasks";
 import { TaskTimer, type TaskTimerData } from "../_timer/TaskTimer";
-import { KpiFields } from "../_kpi/KpiFields";
-import { KpiDetails } from "../_kpi/KpiDetails";
-import { MyKpiSection } from "../_kpi/MyKpiSection";
-import { EMPTY_KPI_FORM, kpiPayload, kpiProblem, type KpiFormState, type KpiInfo, type MyKpi } from "../_kpi/kpiTypes";
 import ReviewQueue from "../approvals/ReviewQueue";
 import PreviousTasks from "./_previous/PreviousTasks";
 import { type Weighted } from "../_weighted/Weighted";
@@ -86,7 +82,6 @@ type Task = {
   /** the automatic work timer from the server (follows the task's status; "Not tracked" for older work) */
   timer?: TaskTimerData;
   /** KPI, brand, deliverables, links and files when the task was linked to one of the person's KPIs */
-  kpi?: KpiInfo | null;
   taggedManager?: string | null;
   blockedNote?: string | null;
   approvalNote?: string | null;
@@ -127,7 +122,6 @@ type Payload = {
   canApproveCompany?: boolean;
   entryForm?: EntryForm;
   /** the KPIs this person carries (the form's optional KPI box) */
-  kpiForm?: { ready: boolean; kpis: MyKpi[] };
   projects?: { id: string; name: string }[];
   awaitingApproval: Task[];
   rejected: Task[];
@@ -175,7 +169,6 @@ function TasksPageInner() {
   const [hours, setHours] = useState("");
   const [progress, setProgress] = useState("IN_PROGRESS");
   const [blockedNote, setBlockedNote] = useState("");
-  const [kpiState, setKpiState] = useState<KpiFormState>(EMPTY_KPI_FORM);
   // A task being switched to Blocked in the list: asks for the reason first.
   const [blockFor, setBlockFor] = useState<Task | null>(null);
   const [blockError, setBlockError] = useState("");
@@ -254,7 +247,6 @@ function TasksPageInner() {
           description,
           weight,
           ...(entry ? { progress, ...(progress === "BLOCKED" ? { blockedNote: blockedNote.trim() } : {}), ...(hours.trim() ? { hoursSpent: Number(hours) } : {}), ...(projectId ? { teamId: projectId } : {}), ...(tagged ? { taggedManagerId: tagged } : {}) } : {}),
-          ...kpiPayload(kpiState),
         })
       );
       setTitle("");
@@ -265,7 +257,6 @@ function TasksPageInner() {
       setBlockedNote("");
       setProjectPick(null); // back to the default for the next task
       setTaggedPick(null);
-      setKpiState(EMPTY_KPI_FORM);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not add that");
     } finally {
@@ -607,12 +598,11 @@ function TasksPageInner() {
           </label>
         )}
 
-        {data?.entryForm?.ready && data.kpiForm?.ready && <KpiFields kpis={data.kpiForm.kpis} value={kpiState} onChange={setKpiState} />}
 
         <div className="flex justify-end">
           <button
             type="submit"
-            disabled={busy || !title.trim() || kpiProblem(kpiState) !== null || (data?.entryForm?.ready === true && ((needProject && !projectId) || (needManager && !taggedId) || (progress === "BLOCKED" && blockedReasonProblem(blockedNote) !== null)))}
+            disabled={busy || !title.trim() || (data?.entryForm?.ready === true && ((needProject && !projectId) || (needManager && !taggedId) || (progress === "BLOCKED" && blockedReasonProblem(blockedNote) !== null)))}
             className="w-full rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-medium text-white transition hover:bg-indigo-700 disabled:opacity-40 sm:w-auto"
           >
             Send for approval
@@ -620,7 +610,6 @@ function TasksPageInner() {
         </div>
       </form>}
 
-      {data?.kpiForm?.ready && <MyKpiSection count={data.kpiForm.kpis.length} />}
 
       {error && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
@@ -849,7 +838,6 @@ function EntryMeta({ t }: { t: Task }) {
     </div>
     {/* Time follows the status automatically: no Start button. */}
     <TaskTimer timer={t.timer} status={t.progress === "COMPLETED" ? "COMPLETED" : t.progress} taskId={t.id} />
-    <KpiDetails kpi={t.kpi} />
     </>
   );
 }

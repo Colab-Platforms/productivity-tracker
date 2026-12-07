@@ -68,7 +68,7 @@ export async function assertSeedAllowed(dbName: string): Promise<void> {
   // 1) A database holding ANY user that is not a demo user is never touched, marker or not: this is the rule that protects real data.
   const hasUsers = await prisma.$queryRaw<{ t: string | null }[]>`select to_regclass('users')::text t`;
   if (hasUsers[0]?.t) {
-    const real = await prisma.$queryRaw<{ n: number }[]>`select count(*)::int n from users where "employeeCode" is null or "employeeCode" not like 'DEMO-%'`;
+    const real = await prisma.$queryRaw<{ n: number }[]>`select count(*)::int n from users u where not ("employeeCode" like 'DEMO-%' or exists (select 1 from platforms p where p.id = u."platformId" and p.slug like 'demo-%'))`;
     if ((real[0]?.n ?? 0) > 0) throw new Error("REFUSED: this database holds users that are not demo users. The demo seed never touches a database with real data.");
   }
   // 2) It must be one we made before (our exact marker row), or a new database with "demo" in its name.

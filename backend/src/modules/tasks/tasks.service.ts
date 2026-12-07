@@ -29,7 +29,6 @@ import { editInfoFor } from "./tasks.edit.js";
 import { clearPartialProgress, evidenceReady, parseExpectedMinutes, parsePartialProgress, parseRevertKind, recordRevertAttempt, savePartialProgress, saveTimeReview, timeReviewsFor } from "./tasks.evidence.js";
 import { editView } from "./tasks.edit.logic.js";
 import { detectAfterSubmit } from "./repetition.detect.js";
-import * as kpi from "../kpi/kpi.service.js";
 
 // ---------------------------------------------------------------------------
 // SCORING
@@ -351,8 +350,7 @@ export async function listTasks(userId: string) {
   const entries = await entryDetailsFor(rows.map((r) => r.id));
   const edits = await editInfoFor(rows.map((r) => r.id));
   const nowForSelf = new Date();
-  const kpiOf = await kpi.kpiInfoFor(rows.map((r) => r.id)); // KPI details of KPI-linked tasks (none before the KPI tables exist)
-  const tasks = rows.map((t) => ({ ...shape(t, t.team?.name ?? null), ...shapeSelf(selfDetails.get(t.id), String(t.status), nowForSelf, ctx.timezone), ...entryView(String(t.status), entries.get(t.id)), ...editView(t, entries.get(t.id)?.updatedAt, edits.get(t.id)), kpi: kpiOf.get(t.id) ?? null }));
+  const tasks = rows.map((t) => ({ ...shape(t, t.team?.name ?? null), ...shapeSelf(selfDetails.get(t.id), String(t.status), nowForSelf, ctx.timezone), ...entryView(String(t.status), entries.get(t.id)), ...editView(t, entries.get(t.id)?.updatedAt, edits.get(t.id)) }));
   // True for a manager once the self-managed tables exist: his own tasks need no approval.
   const selfManagedMode = ctx.role === "MANAGER" && (await selfTasksReady());
 
@@ -377,8 +375,6 @@ export async function listTasks(userId: string) {
   return {
     date: date.toISOString().slice(0, 10),
     entryForm,
-    // The KPIs this person carries (the task form's optional KPI box). Not offered to a manager's own self-managed tasks.
-    kpiForm: selfManagedMode ? { ready: false, kpis: [] } : await kpi.myKpis(userId),
     selfApproves: selfManagedMode || (!ctx.user.reportsToId && entryForm.managers.length === 0),
     selfManagedMode,
     // true for an Employee who holds TASK_ASSIGN_COMPANY (Productivity Supervisors): the page then shows the "Assign Tasks" tab. The server enforces it again on every call.
@@ -434,13 +430,12 @@ export async function listMyRange(userId: string, from: unknown, to: unknown) {
   const lates = await lateDetailsFor(rows.map((r) => r.id));
   const entries = await entryDetailsFor(rows.map((r) => r.id));
   const edits = await editInfoFor(rows.map((r) => r.id));
-  const kpiOf = await kpi.kpiInfoFor(rows.map((r) => r.id));
   return {
     from: start.toISOString().slice(0, 10),
     to: end.toISOString().slice(0, 10),
     score: scoreOf(rows),
     weighted: weightedPerformance(rows),
-    tasks: rows.map((t) => ({ ...shape(t, t.team?.name ?? null), ...entryView(String(t.status), entries.get(t.id)), ...editView(t, entries.get(t.id)?.updatedAt, edits.get(t.id)), late: lates.get(t.id) ?? null, kpi: kpiOf.get(t.id) ?? null })),
+    tasks: rows.map((t) => ({ ...shape(t, t.team?.name ?? null), ...entryView(String(t.status), entries.get(t.id)), ...editView(t, entries.get(t.id)?.updatedAt, edits.get(t.id)), late: lates.get(t.id) ?? null })),
   };
 }
 
@@ -537,9 +532,6 @@ export async function createProposedTask(userId: string, body: Record<string, un
     if (due.getTime() < date.getTime()) throw new Error("DUE_IN_PAST");
   }
 
-  // Optional KPI link (brand, deliverables, links, files). Validated and the files stored BEFORE the task exists; a manager's own tasks carry none.
-  const kpiPrepared = selfManaged ? null : await kpi.prepareKpiForTask(userId, ctx.platformId, body);
-
   const created = await prisma.$transaction(async (tx) => {
     if (opts.rejectDuplicate) {
       // One person's Quick Add submissions are checked one at a time, so two identical requests at the same moment cannot both pass.
@@ -547,12 +539,6 @@ export async function createProposedTask(userId: string, body: Record<string, un
       const same = await tx.dailyTask.findMany({ where: { userId, date, teamId, approvalStatus: { not: "REJECTED" as never }, status: { not: "CANCELLED" as never }, ...(await activeTasks()) }, select: { id: true, title: true } });
       const key = sameTaskKey({ title, teamId, taggedManagerId });
       let dupIds = same.filter((x) => sameTaskKey({ title: x.title, teamId, taggedManagerId }) === key).map((x) => x.id);
-      // A KPI-linked task is the SAME entry only when it is also for the same KPI and the same brand: the same wording for another brand is another piece of work.
-      if (dupIds.length && kpiPrepared) {
-        const links = await tx.$queryRaw<{ taskId: string; kpiId: string; brand: string | null }[]>`select "taskId", "kpiId", brand from task_kpi_links where "taskId" = any(${dupIds}::uuid[])`;
-        const mine = (kpiPrepared.brand ?? "").toLowerCase();
-        dupIds = links.filter((l) => l.kpiId === kpiPrepared.kpiId && (l.brand ?? "").toLowerCase() === mine).map((l) => l.taskId);
-      }
       if (dupIds.length) {
         if (!entry) throw new Error("DUPLICATE_TASK");
         const details = await tx.taskEntryDetail.findMany({ where: { taskId: { in: dupIds } }, select: { taskId: true, taggedManagerId: true } });
@@ -586,11 +572,7 @@ export async function createProposedTask(userId: string, body: Record<string, un
       await tx.taskLateDetail.create({ data: { platformId: ctx.platformId, taskId: t.id, userId, lateByDays: late.lateByDays, outsideWindow: late.outsideWindow, allowedDays: lateAllowedDays, reason: late.reason } });
     }
     if (selfManaged) await tx.taskSelfDetail.create({ data: { taskId: t.id, platformId: ctx.platformId, userId, dueDate: due } });
-    if (kpiPrepared) await kpi.writeKpiForTask(tx, t.id, userId, ctx.platformId, kpiPrepared);
     return t;
-  }).catch(async (e) => {
-    if (kpiPrepared) await kpi.discardPrepared(kpiPrepared); // the task was not saved: do not leave its files behind
-    throw e;
   });
   if (selfManaged) await recordEvent({ taskId: created.id, platformId: ctx.platformId, actorId: userId, kind: "CREATED", note: due ? `Due ${due.toISOString().slice(0, 10)}` : null });
   // History of an employee's task starts with the progress it was sent with (and the reason, if it was sent Blocked).
@@ -963,7 +945,6 @@ export async function listForApproval(
 
   const [entries, acting, ratedRows, lates, edits] = await Promise.all([entryDetailsFor(rows.map((r) => r.id)), actingUserIds(actor), withRatedTimers(rows), lateDetailsFor(rows.map((r) => r.id)), editInfoFor(rows.map((r) => r.id))]);
   const timeReviews = await timeReviewsFor(rows.map((r) => r.id));
-  const kpiOf = await kpi.kpiInfoFor(rows.map((r) => r.id)); // what the manager reviews: KPI, brand, deliverables, links and files
   const deciderIds = [...new Set(ratedRows.map((t) => t.approvedById).filter((x): x is string => !!x))];
   const deciders = new Map(
     (deciderIds.length ? await prisma.user.findMany({ where: { id: { in: deciderIds } }, select: { id: true, firstName: true, lastName: true } }) : []).map((u) => [u.id, `${u.firstName} ${u.lastName}`.trim()])
@@ -978,7 +959,6 @@ export async function listForApproval(
       ...editView(t, d?.updatedAt, edits.get(t.id)),
       // Set when this was submitted for an earlier day: how late, the reason, and the real submission time (`createdAt`); `date` is the original task day.
       late: lates.get(t.id) ?? null,
-      kpi: kpiOf.get(t.id) ?? null,
       // The reasonable time the manager confirmed (always set while rating, i.e. AFTER the work: a post-completion estimate, never a pre-approved target).
       timeReview: timeReviews.get(t.id) ? { ...timeReviews.get(t.id)!, afterCompletion: true } : null,
       // HR and Admin see every task but only the manager it belongs to can act on it.

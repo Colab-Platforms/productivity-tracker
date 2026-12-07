@@ -20,8 +20,6 @@ import { RevertModal } from "./RevertModal";
 import { RateControl, Stars } from "../_ratings/Stars";
 import { TimeReviewBox, type TimeReviewData } from "./TimeReviewBox";
 import { TaskTimer } from "../_timer/TaskTimer";
-import { KpiDetails } from "../_kpi/KpiDetails";
-import type { KpiInfo } from "../_kpi/kpiTypes";
 import type { TaskTimerData } from "../_timer/TaskTimer";
 import { EmployeePicker } from "./EmployeePicker";
 import FilterBar from "../_filters/FilterBar";
@@ -57,7 +55,6 @@ type Task = {
   id: string;
   timer?: TaskTimerData;
   /** KPI, brand, deliverables, links and files when the task is KPI work */
-  kpi?: KpiInfo | null;
   timeReview?: TimeReviewData | null;
   title: string;
   description: string | null;
@@ -564,7 +561,6 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
                   </p>
                   <LateNote date={t.date} late={t.late} forManager />
                 <BlockedCallout t={t} />
-                <KpiDetails kpi={t.kpi} />
                 <div className="mt-1"><EditedChip edited={t.edited} pending={t.pendingCorrection} onHistory={t.edited || t.pendingCorrection ? () => setHistoryFor({ id: t.id, title: t.title }) : undefined} /></div>
                   {t.canAct && (
                     <button type="button" disabled={busy} onClick={() => { setDeleteError(""); setDeleteFor(t as Row); }} className="mt-1 text-xs font-medium text-rose-600 hover:underline disabled:opacity-40">
@@ -680,7 +676,6 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
                 <p className="mt-0.5 text-xs text-slate-500">{personLabel(t as RowLike)}</p>
                 <LateNote date={t.date} late={t.late} forManager />
                 <BlockedCallout t={t} />
-                <KpiDetails kpi={t.kpi} />
                 <div className="mt-1"><EditedChip edited={t.edited} pending={t.pendingCorrection} onHistory={t.edited || t.pendingCorrection ? () => setHistoryFor({ id: t.id, title: t.title }) : undefined} /></div>
                 {t.canAct && (
                   <button type="button" disabled={busy} onClick={() => { setDeleteError(""); setDeleteFor(t as Row); }} className="mt-1 text-xs font-medium text-rose-600 hover:underline disabled:opacity-40">
@@ -727,7 +722,6 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
                 <p className="mt-0.5 text-xs text-slate-500">{personLabel(t as RowLike)}</p>
                 <LateNote date={t.date} late={t.late} forManager />
                 <BlockedCallout t={t} />
-                <KpiDetails kpi={t.kpi} />
                 <div className="mt-1"><EditedChip edited={t.edited} pending={t.pendingCorrection} onHistory={t.edited || t.pendingCorrection ? () => setHistoryFor({ id: t.id, title: t.title }) : undefined} /></div>
                 {t.canAct && (
                   <button type="button" disabled={busy} onClick={() => { setDeleteError(""); setDeleteFor(t as Row); }} className="mt-1 text-xs font-medium text-rose-600 hover:underline disabled:opacity-40">
@@ -824,7 +818,6 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
                   <p className="mt-0.5 text-xs text-slate-500">{personLabel(t as RowLike)}</p>
                 <LateNote date={t.date} late={t.late} forManager />
                 <BlockedCallout t={t} />
-                <KpiDetails kpi={t.kpi} />
                 <div className="mt-1"><EditedChip edited={t.edited} pending={t.pendingCorrection} onHistory={t.edited || t.pendingCorrection ? () => setHistoryFor({ id: t.id, title: t.title }) : undefined} /></div>
                 {t.canAct && (
                   <button type="button" disabled={busy} onClick={() => { setDeleteError(""); setDeleteFor(t as Row); }} className="mt-1 text-xs font-medium text-rose-600 hover:underline disabled:opacity-40">

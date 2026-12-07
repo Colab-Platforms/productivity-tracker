@@ -289,7 +289,6 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { href: "/dashboard/attendance-calendar", label: "Calendar", ready: true, roles: ["MANAGER"], icon: I.holidays },
       { href: "/dashboard/approvals", label: "Tasks & Performance", ready: true, roles: ["MANAGER"], icon: I.approvals },
       // HR and Manager
-      { href: "/dashboard/kpi", label: "KPI Management", ready: true, roles: ["MANAGER", "HR", "ADMIN"], icon: I.trend },
       { href: "/dashboard/queries", label: "Query Desk", ready: true, roles: ["MANAGER", "HR", "ADMIN"], badge: "queries", icon: I.ticket },
       { href: "/dashboard/reports", label: "Reports & Analytics", ready: true, roles: ["MANAGER", "HR"], icon: I.reports },
       { href: "/dashboard/reports", label: "My Report", ready: true, roles: ["EMPLOYEE"], icon: I.reports },

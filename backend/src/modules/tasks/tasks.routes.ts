@@ -55,7 +55,6 @@ const MESSAGES: Record<string, { status: number; message: string }> = {
   NOT_PAUSED: { status: 409, message: "This task is not paused for a meeting." },
   STILL_IN_MEETING: { status: 409, message: "You are still in a meeting or Team Huddle. End it first, then resume the task." },
   FEATURES_NOT_READY: { status: 503, message: "This feature is not switched on yet." },
-  KPI_NOT_ASSIGNED: { status: 403, message: "That KPI is not assigned to you." },
   BAD_LINK: { status: 400, message: "One of the links is not a valid web address (it must start with http:// or https://)." },
   TOO_MANY_LINKS: { status: 400, message: "Add at most 10 links." },
   TOO_MANY_FILES: { status: 400, message: "Attach at most 5 files." },
@@ -475,6 +474,9 @@ router.get("/repetition/flags", async (req, res) => {
 });
 router.get("/repetition/flags/:id", async (req, res) => {
   try { res.json(await rep.flagDetail(req.user!.userId, id(req.params.id))); } catch (e) { fail(res, e); }
+});
+router.post("/repetition/flags/:id/noticed", async (req, res) => {
+  try { res.json(await rep.markNoticed(req.user!.userId, id(req.params.id))); } catch (e) { fail(res, e); }
 });
 router.post("/repetition/flags/:id/status", async (req, res) => {
   try { res.json(await rep.setStatus(req.user!.userId, id(req.params.id), req.body?.status, req.body?.note)); } catch (e) { fail(res, e); }
