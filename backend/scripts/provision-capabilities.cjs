@@ -23,8 +23,8 @@ const ALL_TARGETS = [
   { code: "CP-01", first: "Saurabh", last: "Jadhav" },
   { code: "AWL-06", first: "Chirag", last: "Parmar" },
 ];
-// Approval rights: Saurabh Jadhav (2026-11-28) and Ritik Chauhan (2026-12-08, an Employee who is additional manager of Sahil, Mahek and Sejal); assigning stays with the two above.
-const ALL_APPROVERS = [{ code: "CP-01", first: "Saurabh", last: "Jadhav" }, { code: "AH-02", first: "Ritik", last: "Chauhan" }];
+// Approval rights: Saurabh Jadhav (2026-11-28) and Ritik Chauhan (2026-12-08, additional manager of Sahil, Mahek and Sejal) and Rhea Chheda (2026-12-08, additional manager of the interns Tanisha and Manav); assigning stays with the two above.
+const ALL_APPROVERS = [{ code: "CP-01", first: "Saurabh", last: "Jadhav" }, { code: "AH-02", first: "Ritik", last: "Chauhan" }, { code: "CP-04", first: "Rhea", last: "Chheda" }];
 const TARGETS = CAPABILITY === "TASK_APPROVE_COMPANY" ? ALL_APPROVERS : ALL_TARGETS;
 
 // The pooled and the direct Neon host of the same database differ only by "-pooler": compare them as one.

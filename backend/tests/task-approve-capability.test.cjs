@@ -26,7 +26,7 @@ const mig = (name) => fs.readFileSync(path.join(__dirname, "..", "prisma", "migr
   const q = async (s, p) => (await db.query(s, p)).rows;
   const A = (await q(`select id from platforms where slug='avatar'`))[0].id;
   const hash = await bcrypt.hash(PW, 10);
-  const ids = `(select id from users where "employeeCode" in ('CP-01','AWL-06','AH-02') or "employeeCode" like 'TAP-%')`;
+  const ids = `(select id from users where "employeeCode" in ('CP-01','AWL-06','AH-02','CP-04') or "employeeCode" like 'TAP-%')`;
   const wipe = async () => {
     await q(`delete from user_capabilities where "userId" in ${ids}`).catch(() => {});
     await q(`delete from productivity_supervisors where "userId" in ${ids}`).catch(() => {});
@@ -39,7 +39,7 @@ const mig = (name) => fs.readFileSync(path.join(__dirname, "..", "prisma", "migr
     await q(`delete from notifications where "userId" in ${ids}`).catch(() => {});
     await q(`update audit_logs set "actorId"=null where "actorId" in ${ids}`).catch(() => {});
     await q(`delete from audit_logs where "targetUserId" in ${ids}`).catch(() => {});
-    await q(`delete from users where "employeeCode" in ('CP-01','AWL-06','AH-02') or "employeeCode" like 'TAP-%'`).catch((e) => console.log("wipe note:", e.message.slice(0, 90)));
+    await q(`delete from users where "employeeCode" in ('CP-01','AWL-06','AH-02','CP-04') or "employeeCode" like 'TAP-%'`).catch((e) => console.log("wipe note:", e.message.slice(0, 90)));
   };
   await wipe();
   await q(`drop table if exists user_capabilities`);
@@ -54,6 +54,7 @@ const mig = (name) => fs.readFileSync(path.join(__dirname, "..", "prisma", "migr
   const HR = await mk("TAP-HR", "Hrp", "Tap", "HR");
   const SAU = await mk("CP-01", "Saurabh", "Jadhav", "EMPLOYEE", MGR.id);
   const RIT = await mk("AH-02", "Ritik", "Chauhan", "EMPLOYEE", MGR.id); // second approver (2026-12-08)
+  await mk("CP-04", "Rhea", "Chheda", "EMPLOYEE", MGR.id); // third approver (2026-12-08)
   const E1 = await mk("TAP-E1", "Eone", "Tap", "EMPLOYEE", MGR.id);
   const REG = await mk("TAP-REG", "Plain", "Tap", "EMPLOYEE", MGR.id);
   for (const u of [ADMIN, MGR, HR, SAU, E1, REG]) u.tok = await u.login();
@@ -79,9 +80,9 @@ const mig = (name) => fs.readFileSync(path.join(__dirname, "..", "prisma", "migr
     await q(`insert into productivity_supervisors (id,"userId",note,"createdAt") values (gen_random_uuid(),$1,'test',now()) on conflict do nothing`, [SAU.id]);
     await sleep(16000); // the server re-checks a missing table every 15 s
     const dry = script(["--capability=TASK_APPROVE_COMPANY"]);
-    ok("preview names only Saurabh and Ritik and writes nothing", dry.status === 0 && /CP-01/.test(dry.stdout) && /AH-02/.test(dry.stdout) && !/AWL-06/.test(dry.stdout) && !(await q(`select 1 from user_capabilities`)).length, dry.stdout + dry.stderr);
+    ok("preview names only Saurabh, Ritik and Rhea and writes nothing", dry.status === 0 && /CP-01/.test(dry.stdout) && /AH-02/.test(dry.stdout) && /CP-04/.test(dry.stdout) && !/AWL-06/.test(dry.stdout) && !(await q(`select 1 from user_capabilities`)).length, dry.stdout + dry.stderr);
     const wet = script(["--capability=TASK_APPROVE_COMPANY", "--apply"]);
-    ok("apply grants exactly two rows (Saurabh and Ritik)", wet.status === 0 && (await q(`select count(*)::int c from user_capabilities where capability='TASK_APPROVE_COMPANY'`))[0].c === 2, wet.stdout + wet.stderr);
+    ok("apply grants exactly three rows (Saurabh, Ritik and Rhea)", wet.status === 0 && (await q(`select count(*)::int c from user_capabilities where capability='TASK_APPROVE_COMPANY'`))[0].c === 3, wet.stdout + wet.stderr);
     ok("it stays an Employee", (await q(`select role::text r from users where id=$1`, [SAU.id]))[0].r === "EMPLOYEE");
 
     console.log("\n## 2. He appears in the dropdown and approves only what is tagged to him");
