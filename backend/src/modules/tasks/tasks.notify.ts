@@ -1,6 +1,7 @@
 import { prisma } from "../../lib/prisma.js";
 import { linkedManagerIdsOf } from "../../lib/reportingLinks.js";
 import { notifyUsers } from "../../lib/notify.js";
+import { CAP_TASK_APPROVE_COMPANY, holdersOf } from "../../lib/capabilities.js";
 import { onlyPinnedCompany } from "../../lib/deployment.js";
 import { managerIdsByTeam } from "../../lib/teamManagers.js";
 import { entryDetailsFor } from "./tasks.entry.js";
@@ -59,7 +60,16 @@ async function withoutHr(ids: string[]): Promise<string[]> {
 // A task tagged to an active manager is that manager's alone: only they are asked. Otherwise the earlier recipients (reporting manager + team managers).
 async function reviewersOf(taskId: string, ownerId: string, assignedById: string | null, exclude: string[]): Promise<string[]> {
   const d = (await entryDetailsFor([taskId])).get(taskId);
-  if (d?.taggedManagerId && d.taggedManagerActive) return exclude.includes(d.taggedManagerId) ? [] : onlyPinnedCompany([d.taggedManagerId]);
+  if (d?.taggedManagerId && d.taggedManagerActive) {
+    // The tagged manager, plus the employee's additional reporting managers (active Managers or Admins), who may answer it too.
+    const extra = (await linkedManagerIdsOf([ownerId])).get(ownerId) ?? [];
+    // With an additional manager the main reporting manager is the other half of the pair and may answer it too.
+    const main = extra.length ? (await prisma.user.findUnique({ where: { id: ownerId }, select: { reportsToId: true } }))?.reportsToId : null;
+    const pair = [...extra, ...(main ? [main] : [])];
+    const holders = new Set((await holdersOf(CAP_TASK_APPROVE_COMPANY)).map((h) => h.id)); // an Employee holding the approve permission can be in the pair too
+    const eligible = pair.length ? (await prisma.user.findMany({ where: { id: { in: pair }, status: "ACTIVE" }, select: { id: true, role: true } })).filter((u) => ["MANAGER", "ADMIN"].includes(String(u.role)) || holders.has(u.id)).map((u) => u.id) : [];
+    return onlyPinnedCompany([...new Set([d.taggedManagerId, ...eligible])].filter((id) => !exclude.includes(id)));
+  }
   return withoutHr(await managersOf(ownerId, assignedById, exclude));
 }
 

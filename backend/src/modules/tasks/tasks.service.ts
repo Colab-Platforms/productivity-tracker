@@ -1,5 +1,5 @@
 import { NOT_ADMIN } from "../../lib/tracked.js";
-import { isLinkedManager, linkedReportIds } from "../../lib/reportingLinks.js";
+import { isLinkedManager, linkedManagerIdsOf, linkedReportIds } from "../../lib/reportingLinks.js";
 import { PRIORITY_WEIGHT, weightOf, weightedPerformance } from "./tasks.weighted.js";
 import { CAP_TASK_APPROVE_COMPANY, CAP_TASK_ASSIGN_COMPANY, hasCapability } from "../../lib/capabilities.js";
 import { attachTimers } from "./tasks.timer.js";
@@ -45,6 +45,11 @@ const MANAGING_ROLES = ["MANAGER", "HR", "ADMIN"];
 /** May this person use the review actions at all? Manager / HR / Admin, or an Employee holding TASK_APPROVE_COMPANY (who then decides ONLY tasks tagged to them, enforced in assertCanReviewTask). */
 export async function mayUseReviewActions(ctx: { role: string }, userId: string): Promise<boolean> {
   return MANAGING_ROLES.includes(String(ctx.role)) || (String(ctx.role) === "EMPLOYEE" && (await hasCapability(userId, CAP_TASK_APPROVE_COMPANY)));
+}
+
+/** An Employee who holds TASK_APPROVE_COMPANY AND is an additional reporting manager of at least one person: manager-like reach over exactly those people, nobody else. */
+async function isLinkedApprover(role: string, userId: string): Promise<boolean> {
+  return String(role) === "EMPLOYEE" && (await hasCapability(userId, CAP_TASK_APPROVE_COMPANY)) && (await linkedReportIds(userId)).length > 0;
 }
 
 export async function userContext(userId: string) {
@@ -93,7 +98,9 @@ export async function assertCanReviewTask(
       throw new Error("NOT_YOUR_TEAM");
     }
     const legacyOk = tagged && taggedActive ? false : await legacyMayReview(actor, task);
-    if (!mayReview({ actorId: actor.id, taggedId: tagged, taggedActive, legacyOk })) throw new Error("NOT_YOUR_TEAM");
+    // An ADDITIONAL reporting manager of the employee (a Manager or Admin who is still active) may decide it too.
+    const linkedOk = (actor.role === "MANAGER" || actor.role === "ADMIN" || (await isLinkedApprover(actor.role, actor.id))) && (await inManagerPair(actor.id, task.userId));
+    if (!mayReview({ actorId: actor.id, taggedId: tagged, taggedActive, legacyOk, linkedOk })) throw new Error("NOT_YOUR_TEAM");
     return;
   }
   if (tagged && taggedActive && tagged === actor.id) return;
@@ -103,6 +110,16 @@ export async function assertCanReviewTask(
     if (owner && owner.platformId === actor.platformId) return;
   }
   throw new Error("NOT_YOUR_TEAM");
+}
+
+// An employee with an ADDITIONAL reporting manager has an authorised pair: the main reporting manager and each additional manager. Any of them may decide
+// a task of that employee whichever of them it was tagged to. An employee with no additional manager has no pair (the tagged manager alone decides).
+async function inManagerPair(actorId: string, ownerId: string): Promise<boolean> {
+  const extra = (await linkedManagerIdsOf([ownerId])).get(ownerId) ?? [];
+  if (extra.length === 0) return false;
+  if (extra.includes(actorId)) return true;
+  const owner = await prisma.user.findUnique({ where: { id: ownerId }, select: { reportsToId: true } });
+  return !!owner && owner.reportsToId === actorId;
 }
 
 async function legacyMayReview(actor: { id: string }, task: { userId: string; teamId: string | null }): Promise<boolean> {
@@ -380,7 +397,7 @@ export async function listTasks(userId: string) {
     // true for an Employee who holds TASK_ASSIGN_COMPANY (Productivity Supervisors): the page then shows the "Assign Tasks" tab. The server enforces it again on every call.
     canAssignCompany: String(ctx.role) === "EMPLOYEE" && (await hasCapability(userId, CAP_TASK_ASSIGN_COMPANY)),
     // true for an Employee who holds TASK_APPROVE_COMPANY: Daily Tasks then shows the "Employee submitted tasks" tab, where only tasks tagged to them can be decided.
-    canApproveCompany: String(ctx.role) === "EMPLOYEE" && (await isSupervisor(userId)) && (await hasCapability(userId, CAP_TASK_APPROVE_COMPANY)),
+    canApproveCompany: String(ctx.role) === "EMPLOYEE" && (await hasCapability(userId, CAP_TASK_APPROVE_COMPANY)) && ((await isSupervisor(userId)) || (await linkedReportIds(userId)).length > 0),
     score,
     scorePercent: score.percent,
     weighted: weightedPerformance(rows),
@@ -803,7 +820,8 @@ export async function listForApproval(
   // for them, and the approve / rate / delete / revert / assign routes keep refusing the EMPLOYEE role.
   const supervisor = ctx.role === "EMPLOYEE" && (await isSupervisor(managerId));
   const supervisorMayDecide = supervisor && (await hasCapability(managerId, CAP_TASK_APPROVE_COMPANY));
-  if (!MANAGING_ROLES.includes(ctx.role) && !supervisor) throw new Error("NOT_ALLOWED");
+  const linkedApprover = !supervisor && (await isLinkedApprover(ctx.role, managerId));
+  if (!MANAGING_ROLES.includes(ctx.role) && !supervisor && !linkedApprover) throw new Error("NOT_ALLOWED");
 
   const actor = { id: managerId, role: ctx.role, platformId: ctx.platformId };
   const date = platformToday(ctx.timezone);
@@ -945,6 +963,16 @@ export async function listForApproval(
 
   const [entries, acting, ratedRows, lates, edits] = await Promise.all([entryDetailsFor(rows.map((r) => r.id)), actingUserIds(actor), withRatedTimers(rows), lateDetailsFor(rows.map((r) => r.id)), editInfoFor(rows.map((r) => r.id))]);
   const timeReviews = await timeReviewsFor(rows.map((r) => r.id));
+  // Employees for whom THIS person is an additional reporting manager (Manager or Admin only): he may answer their tasks whoever they were tagged to.
+  const linkedOwners = new Set<string>();
+  if (ctx.role === "MANAGER" || ctx.role === "ADMIN" || linkedApprover) {
+    for (const id of await linkedReportIds(managerId)) linkedOwners.add(id);
+    // ...and the people who report to him directly AND have an additional manager (he is the main half of the pair).
+    const mine = [...new Set(rows.map((r) => r.userId))];
+    const direct = mine.length ? await prisma.user.findMany({ where: { id: { in: mine }, reportsToId: managerId }, select: { id: true } }) : [];
+    const withExtra = direct.length ? await linkedManagerIdsOf(direct.map((u) => u.id)) : new Map<string, string[]>();
+    for (const u of direct) if ((withExtra.get(u.id) ?? []).length > 0) linkedOwners.add(u.id);
+  }
   const deciderIds = [...new Set(ratedRows.map((t) => t.approvedById).filter((x): x is string => !!x))];
   const deciders = new Map(
     (deciderIds.length ? await prisma.user.findMany({ where: { id: { in: deciderIds } }, select: { id: true, firstName: true, lastName: true } }) : []).map((u) => [u.id, `${u.firstName} ${u.lastName}`.trim()])
@@ -971,7 +999,7 @@ export async function listForApproval(
         ? supervisorMayDecide && !!d?.taggedManagerId && d.taggedManagerActive && d.taggedManagerId === managerId
         : ctx.role === "HR"
         ? !!d?.taggedManagerId && d.taggedManagerActive && d.taggedManagerId === managerId
-        : mayReview({ actorId: managerId, taggedId: d?.taggedManagerId ?? null, taggedActive: d?.taggedManagerActive ?? false, legacyOk: acting.has(t.userId) }),
+        : mayReview({ actorId: managerId, taggedId: d?.taggedManagerId ?? null, taggedActive: d?.taggedManagerActive ?? false, legacyOk: acting.has(t.userId), linkedOk: linkedOwners.has(t.userId) }),
       userId: t.userId,
       who,
       name: who,

@@ -65,7 +65,9 @@ export function parseHours(v: unknown): number | null | "BAD" {
  *  - A task with no tag, or tagged to someone who can no longer sign in, keeps the earlier rule: `legacyOk` (the task's project/team manager
  *    or the person's reporting line). HR and Admin are never reviewers just by their role.
  */
-export function mayReview(input: { actorId: string; taggedId: string | null; taggedActive: boolean; legacyOk: boolean }): boolean {
+export function mayReview(input: { actorId: string; taggedId: string | null; taggedActive: boolean; legacyOk: boolean; linkedOk?: boolean }): boolean {
+  // An additional (linked) reporting manager of the employee may answer a task tagged to someone else, exactly like the tagged manager.
+  if (input.linkedOk) return true;
   if (input.taggedId && input.taggedActive) return input.actorId === input.taggedId;
   return input.legacyOk;
 }

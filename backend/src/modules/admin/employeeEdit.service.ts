@@ -1,3 +1,4 @@
+import { CAP_TASK_APPROVE_COMPANY, holdersOf } from "../../lib/capabilities.js";
 import { prisma } from "../../lib/prisma.js";
 import { linksReady, linkedManagerIdsOf } from "../../lib/reportingLinks.js";
 import { reportingError } from "./hierarchy.logic.js";
@@ -352,7 +353,9 @@ export async function setAdditionalManagers(viewerId: string, userId: string, ma
   if (wanted.includes(u.id)) throw new Error("MANAGER_IS_SELF");
   if (u.reportsToId && wanted.includes(u.reportsToId)) throw new Error("ALREADY_MAIN_MANAGER");
   const people = wanted.length ? await prisma.user.findMany({ where: { id: { in: wanted } }, select: { id: true, role: true, status: true } }) : [];
-  if (people.length !== wanted.length || people.some((p) => !["MANAGER", "ADMIN"].includes(String(p.role)) || !["ACTIVE", "INVITED"].includes(String(p.status)))) throw new Error("MANAGER_WRONG_ROLE");
+  // A Manager or Admin, or an ACTIVE Employee who holds the task-approval permission (then he decides only the tasks of people he is linked to).
+  const approvers = new Set((await holdersOf(CAP_TASK_APPROVE_COMPANY)).map((h) => h.id));
+  if (people.length !== wanted.length || people.some((p) => !(["MANAGER", "ADMIN"].includes(String(p.role)) || approvers.has(p.id)) || !["ACTIVE", "INVITED"].includes(String(p.status)))) throw new Error("MANAGER_WRONG_ROLE");
 
   const before = (await linkedManagerIdsOf([userId])).get(userId) ?? [];
   await prisma.$transaction(async (tx) => {

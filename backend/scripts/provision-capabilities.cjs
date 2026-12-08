@@ -23,8 +23,9 @@ const ALL_TARGETS = [
   { code: "CP-01", first: "Saurabh", last: "Jadhav" },
   { code: "AWL-06", first: "Chirag", last: "Parmar" },
 ];
-// Approval rights are granted to Saurabh Jadhav only (owner decision 2026-11-28); assigning stays with both.
-const TARGETS = CAPABILITY === "TASK_APPROVE_COMPANY" ? ALL_TARGETS.filter((t) => t.code === "CP-01") : ALL_TARGETS;
+// Approval rights: Saurabh Jadhav (2026-11-28) and Ritik Chauhan (2026-12-08, an Employee who is additional manager of Sahil, Mahek and Sejal); assigning stays with the two above.
+const ALL_APPROVERS = [{ code: "CP-01", first: "Saurabh", last: "Jadhav" }, { code: "AH-02", first: "Ritik", last: "Chauhan" }];
+const TARGETS = CAPABILITY === "TASK_APPROVE_COMPANY" ? ALL_APPROVERS : ALL_TARGETS;
 
 // The pooled and the direct Neon host of the same database differ only by "-pooler": compare them as one.
 const norm = (h) => (h || "").toLowerCase().replace("-pooler", "");
