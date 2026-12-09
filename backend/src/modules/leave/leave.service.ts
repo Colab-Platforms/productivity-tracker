@@ -10,6 +10,7 @@ import { assertCanHoldStep, claimStep, gateForHr, rowsForManager, startStep, ste
 import { getPinnedCompany } from "../../lib/deployment.js";
 import { actorOf, approverChoices, decorate, flowReady, holdReady, hrIdsFor, myProjects, recordEvent, resolveApprover, validProjectIds } from "./leaveFlow.js";
 import { finalGate, isOpenStatus } from "./leaveFlow.logic.js";
+import { linkedManagerIdsOf } from "../../lib/reportingLinks.js";
 import { needsManualMapping } from "../admin/hierarchy.logic.js";
 import { activeTasks } from "../tasks/tasks.deleted.js";
 
@@ -262,6 +263,10 @@ async function requestLeaveFlow(me: { id: string; role: string; platformId: stri
   const approverId = await resolveApprover({ id: me.id, role: me.role, platformId: me.platformId }, body.approverId);
   const isAdmin = me.role === "ADMIN";
   const dayCount = v.isHalfDay ? 0.5 : v.dates.length;
+  // An employee's ADDITIONAL reporting managers (Manager or Admin only) may answer too, beside the tagged approver; the first answer wins.
+  const extraIds = me.role === "EMPLOYEE" ? ((await linkedManagerIdsOf([me.id])).get(me.id) ?? []) : [];
+  const extras = extraIds.length ? await prisma.user.findMany({ where: { id: { in: extraIds }, status: "ACTIVE", role: { in: ["MANAGER", "ADMIN"] } }, select: { id: true } }) : [];
+  const approverIds = [...new Set([...(approverId ? [approverId] : []), ...extras.map((x) => x.id)])].filter((id) => id !== me.id);
 
   const created = await prisma.$transaction(async (tx) => {
     const r = await tx.leaveRequest.create({
@@ -285,8 +290,8 @@ async function requestLeaveFlow(me: { id: string; role: string; platformId: stri
     if (isAdmin) {
       await writeLeaveDays(tx, r, v.dates, me.id);
       await recordEvent(tx, { platformId: me.platformId, requestId: r.id, actor, step: "ADMIN", action: "AUTO_APPROVED", comment: "Admin leave is approved automatically" });
-    } else if (approverId) {
-      await tx.requestApproval.create({ data: { platformId: me.platformId, kind: "LEAVE", requestId: r.id, approverIds: [approverId] } });
+    } else if (approverIds.length) {
+      await tx.requestApproval.create({ data: { platformId: me.platformId, kind: "LEAVE", requestId: r.id, approverIds } });
     }
     return r;
   });
@@ -296,8 +301,8 @@ async function requestLeaveFlow(me: { id: string; role: string; platformId: stri
     if (!isAdmin) {
       const what = `${actor.name} asked for ${v.isHalfDay ? "a half day" : `${created.dayCount} day(s)`} of ${v.leaveType.toLowerCase()} leave, ${dayLabel(created)}. Reason: ${v.reason}`;
       const common = { platformId: me.platformId, type: "LEAVE_REQUESTED", link: "/dashboard/leave", data: { requestId: created.id } };
-      if (approverId) {
-        await notifyUsers({ ...common, userIds: [approverId], title: `Leave request for your approval: ${actor.name}`, body: what, dedupeKey: `leave-first:${created.id}` });
+      if (approverIds.length) {
+        await notifyUsers({ ...common, userIds: approverIds, title: `Leave request for your approval: ${actor.name}`, body: what, dedupeKey: `leave-first:${created.id}` });
         // HR sees it at once (only an HR person's own request has no HR step)
         if (me.role !== "HR") await notifyUsers({ ...common, userIds: await hrIdsFor(me.platformId, me.id), title: `New leave request: ${actor.name}`, body: `${what} It is waiting for the first approver; HR decides after.`, dedupeKey: `leave-hr-seen:${created.id}` });
       } else {
