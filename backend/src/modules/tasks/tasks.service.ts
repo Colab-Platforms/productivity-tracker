@@ -573,7 +573,10 @@ export async function createProposedTask(userId: string, body: Record<string, un
         teamId,
         weight: weight as never,
         status: (stored ? stored.status : "PENDING") as never,
-        completedAt: stored?.status === "COMPLETED" ? new Date() : null,
+        // A task entered for an earlier day that is already finished was finished ON that day, not on the day it was typed in: reports,
+        // the hourly view and the report cutoff all read completedAt, so stamping "now" moved the work to the submission day. The real
+        // submission time stays in createdAt and in the late record.
+        completedAt: stored?.status === "COMPLETED" ? (opts.forDate ? new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 12, 0, 0)) : new Date()) : null,
         approvalStatus: (selfApprove ? "APPROVED" : "PENDING") as never,
         approvedById: selfApprove ? userId : null,
         approvedAt: selfApprove ? new Date() : null,
