@@ -9,6 +9,7 @@ require("./_guard.cjs").assertTestDb(process.env.TEST_DATABASE_URL);
 const LIVE = process.env.TEST_API || "http://localhost:5013/api", DEMO = LIVE + "/demo-app", NODEMO = process.env.NODEMO_API || "http://localhost:5012/api";
 const SOCK = LIVE.replace(/\/api$/, "");
 const PW = process.env.DEMO_PASSWORD;
+const OPEN = !PW; // no DEMO_PASSWORD on the server: /demo opens with no credentials (POST /demo/enter). Run the file once in each mode.
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (c ? "" : "  -> " + String(JSON.stringify(x)).slice(0, 400))); };
 const call = async (base, m, p, t, b) => { const r = await fetch(base + p, { method: m, headers: { "content-type": "application/json", ...(t ? { authorization: "Bearer " + t } : {}) }, body: b ? JSON.stringify(b) : undefined }); let j = null; try { j = await r.json(); } catch {} return { s: r.status, b: j }; };
@@ -29,8 +30,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok("a real login still works on the live address", !!liveTok);
   const bad = await call(DEMO, "POST", "/demo/login", null, { username: "demo", password: "wrong" });
   ok("a wrong demo password is refused", bad.s === 401);
-  const dl = await call(DEMO, "POST", "/demo/login", null, { username: "demo", password: PW });
-  ok("the universal demo login works and lands on the Admin view", dl.s === 200 && dl.b.user.role === "ADMIN" && dl.b.user.employeeCode === "DEMO-ADMIN", dl);
+  const dl = OPEN ? await call(DEMO, "POST", "/demo/enter", null, {}) : await call(DEMO, "POST", "/demo/login", null, { username: "demo", password: PW });
+  ok(OPEN ? "the open demo entry works with no credentials and lands on the Admin view" : "the universal demo login works and lands on the Admin view", dl.s === 200 && dl.b.user.role === "ADMIN" && dl.b.user.employeeCode === "DEMO-ADMIN", dl);
+  if (OPEN) ok("the open entry exists only when no password is configured (login with credentials is refused)", (await call(DEMO, "POST", "/demo/login", null, { username: "demo", password: "anything" })).s === 401);
+  else ok("the open entry is closed when a password is configured", (await call(DEMO, "POST", "/demo/enter", null, {})).s === 403);
   const T = { ADMIN: dl.b.token };
   for (const r of ["HR", "MANAGER", "EMPLOYEE"]) { const sw = await call(DEMO, "POST", "/demo/switch", T.ADMIN, { role: r }); ok(`switch to ${r}`, sw.s === 200 && sw.b.user.role === r); T[r] = sw.b.token; }
   ok("the real account cannot sign in through the demo login", (await call(DEMO, "POST", "/demo/login", null, { username: "LIVE-ISO-1", password: "Live@12345678" })).s === 401);

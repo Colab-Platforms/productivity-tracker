@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiGet, apiPost, getToken , API_BASE } from "@/lib/api";
 import { useMe } from "../layout";
+import { useRoleGate } from "../_routing/useRoleGate";
 import { ProgressBar } from "./ProgressBar";
 
 // ---------------------------------------------------------------------------
@@ -87,6 +88,8 @@ function docLabel(d: Doc) {
 
 export default function CandidatesPage() {
   const me = useMe();
+  // The joiner pipeline is an HR / Admin screen. Anyone else is sent to their own home instead of seeing an empty page that looks like "nobody is onboarding".
+  const { allowed } = useRoleGate(["HR", "ADMIN"]);
 
   const [rows, setRows] = useState<Candidate[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -116,8 +119,8 @@ export default function CandidatesPage() {
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    if (allowed) load();
+  }, [load, allowed]);
 
   async function openCandidate(id: string) {
     if (openId === id) {
@@ -192,7 +195,7 @@ export default function CandidatesPage() {
     }
   }
 
-  if (!me) return null;
+  if (!me || !allowed) return null;
 
   const overdue = rows.filter((r) => r.isOverdue).length;
   const waitingOnHr = rows.filter((r) => r.pendingReview > 0).length;

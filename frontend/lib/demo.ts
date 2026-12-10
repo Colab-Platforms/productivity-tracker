@@ -38,8 +38,8 @@ export async function sendDemoAlert() {
   return demoCall<{ ok: true; title: string }>("/notify");
 }
 
-/** Leave the demo: forget the demo sign-in and flag in this tab and go to the real sign-in page (a full page load, so the live address is used again). */
+/** Leave the demo: forget the demo sign-in and flag in this tab and go back to the demo landing page (/demo). A full page load, so nothing of the demo session or its temporary state stays in memory. Normal HRMS sessions use a different token and flag and are not touched. */
 export function exitDemo() {
   try { sessionStorage.removeItem(DEMO_FLAG); localStorage.removeItem("demo-token"); } catch { /* nothing stored */ }
-  window.location.assign("/login");
+  window.location.assign("/demo");
 }

@@ -47,7 +47,7 @@ export default function DemoBar({ role }: { role?: string }) {
       ) : (
         <button type="button" disabled={busy} onClick={() => setConfirmReset(true)} data-testid="demo-reset" className="rounded-lg bg-white px-2.5 py-1 font-medium text-rose-700 ring-1 ring-rose-300 hover:bg-rose-50 disabled:opacity-70">Reset demo data</button>
       )}
-      <button type="button" onClick={exitDemo} data-testid="demo-exit" className="rounded-lg bg-white px-2.5 py-1 font-medium text-slate-700 ring-1 ring-amber-300 hover:bg-amber-100">Exit demo</button>
+      <button type="button" onClick={exitDemo} data-testid="demo-exit" className="rounded-lg bg-white px-2.5 py-1 font-medium text-slate-700 ring-1 ring-amber-300 hover:bg-amber-100">Demo home</button>
       {err && <span role="alert" className="text-rose-700">{err}</span>}
     </div>
   );
