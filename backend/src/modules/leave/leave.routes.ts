@@ -3,6 +3,7 @@ import { parseFilters } from "../hr-filters/hrFilters.logic.js";
 import { requireAuth } from "../../middlewares/auth.js";
 import * as leave from "./leave.service.js";
 import { guardUuidParams, isBadInput } from "../../lib/params.js";
+import { signalRequestOwner } from "../../lib/refreshSignal.js";
 
 const router = Router();
 guardUuidParams(router);
@@ -94,7 +95,7 @@ router.get(
 );
 router.post(
   "/requests/:id/decide",
-  run((req) => leave.decideRequest(req.user!.userId, String(req.params.id), req.body?.decision, req.body?.note, { skipManager: req.body?.skipManager, skipReason: req.body?.skipReason }))
+  run(async (req) => { const out = await leave.decideRequest(req.user!.userId, String(req.params.id), req.body?.decision, req.body?.note, { skipManager: req.body?.skipManager, skipReason: req.body?.skipReason }); await signalRequestOwner("leave", String(req.params.id)); return out; })
 );
 
 // HR / Admin: cancel (all or some days of) an APPROVED leave, with a written reason.
@@ -104,7 +105,7 @@ router.post("/requests/:id/revoke", run((req) => leave.revokeLeave(req.user!.use
 router.get("/manager/requests", run((req) => leave.managerRequests(req.user!.userId)));
 router.post(
   "/manager/requests/:id/decide",
-  run((req) => leave.managerDecide(req.user!.userId, String(req.params.id), req.body?.decision, req.body?.note))
+  run(async (req) => { const out = await leave.managerDecide(req.user!.userId, String(req.params.id), req.body?.decision, req.body?.note); await signalRequestOwner("leave", String(req.params.id)); return out; })
 );
 router.get("/summary", run((req) => leave.leaveSummary(req.user!.userId, req.query.year, parseFilters(req.query as Record<string, unknown>))));
 router.get("/person/:id", run((req) => leave.personLeave(req.user!.userId, String(req.params.id), req.query.year)));

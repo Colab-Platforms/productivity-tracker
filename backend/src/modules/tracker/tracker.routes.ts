@@ -131,7 +131,7 @@ router.post("/break/start", async (req, res) => {
   try {
     const out = await tracker.startBreak(req.user!.userId, breakType, remark);
     // A "Meeting / Team Huddle" discussion is productive time, not a break: no break notice and no task pause for it.
-    if (breakType !== "DISCUSSION") emitTaskChange({ taskId: "break", ownerId: req.user!.userId, action: "status" });
+    emitTaskChange({ taskId: "break", ownerId: req.user!.userId, action: "status" }); // a discussion too: boards show "In meeting"
     if (breakType !== "DISCUSSION") void selfNotice("BREAK_STARTED", req.user!.userId, ({ LUNCH: "Lunch", PERSONAL: "Personal", OTHER: "Break", DISCUSSION: "Discussion" } as Record<string, string>)[breakType]);
     res.json(out);
   } catch (error) {
@@ -146,9 +146,9 @@ router.post("/break/end", async (req, res) => {
     const out = await tracker.endBreak(req.user!.userId);
     if (!(running && isDiscussion(running as never))) {
       void selfNotice("BREAK_ENDED", req.user!.userId);
-      // running tasks resume with the break: task cards (the employee's and their manager's) re-read the timers at once
-      emitTaskChange({ taskId: "break", ownerId: req.user!.userId, action: "status" });
     }
+    // running tasks resume with the break: task cards and boards (the employee's and their manager's) re-read at once
+    emitTaskChange({ taskId: "break", ownerId: req.user!.userId, action: "status" });
     res.json(out);
   } catch (error) {
     fail(res, error);
@@ -182,14 +182,9 @@ router.post(
     }
 
     try {
-      res.json(
-        await tracker.inviteToMeeting(
-          req.user!.userId,
-          employeeIds,
-          meetingType,
-          title
-        )
-      );
+      const out = await tracker.inviteToMeeting(req.user!.userId, employeeIds, meetingType, title);
+      for (const id of out.invited) emitTaskChange({ taskId: "meeting", ownerId: id, action: "status" });
+      res.json(out);
     } catch (error) {
       fail(res, error);
     }
@@ -213,14 +208,9 @@ router.post("/invites/:id/respond", async (req, res) => {
   }
 
   try {
-    res.json(
-      await tracker.respondToMeeting(
-        req.user!.userId,
-        String(req.params.id),
-        accept,
-        reason
-      )
-    );
+    const out = await tracker.respondToMeeting(req.user!.userId, String(req.params.id), accept, reason);
+    emitTaskChange({ taskId: "meeting", ownerId: req.user!.userId, action: "status" });
+    res.json(out);
   } catch (error) {
     fail(res, error);
   }
