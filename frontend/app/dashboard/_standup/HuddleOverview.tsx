@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { apiGet } from "@/lib/api";
 import { useRealtime } from "@/lib/realtime";
+import { useBackupPoll } from "@/lib/usePoll";
 
 // ---------------------------------------------------------------------------
 // TEAM HUDDLE OVERVIEW (manager). Today's huddles the manager runs, limited to the people who report to them, with live
@@ -41,10 +42,10 @@ export default function HuddleOverview({ compact = false, date, label }: { compa
   }, [date]);
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
-    const poll = setInterval(() => void load(), 30_000);
-    return () => { clearTimeout(first); clearInterval(poll); };
+    return () => clearTimeout(first);
   }, [load]);
-  useRealtime(["meetings:changed"], load); // somebody joined or ended: refresh by itself
+  const { connected } = useRealtime(["meetings:changed", "tasks:changed"], load); // somebody joined or ended: refresh by itself
+  useBackupPoll(load, 30_000, connected);
 
   // Quiet on the dashboard: nothing to show (or the feature isn't available yet) means no section at all.
   if (compact && (error || !data || data.meetings.length === 0)) return null;

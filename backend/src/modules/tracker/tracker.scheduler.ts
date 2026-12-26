@@ -1,7 +1,10 @@
 import { trackerOpen } from "../../lib/trackerAccess.js";
+import { emitTaskChange } from "../../lib/realtime.js";
 import { prisma } from "../../lib/prisma.js";
 import { NOT_ADMIN } from "../../lib/tracked.js";
-import { awayOf } from "./activityClass.js";
+import { awayOf, freshProductiveSeconds } from "./activityClass.js";
+import { isQuiet } from "../../lib/quietHours.js";
+import { breakMayBeOpen, markBreakOpen } from "./breakFlag.js";
 import { getPinnedCompany } from "../../lib/deployment.js";
 import { closeStaleBreaks, closeStaleMeetings } from "./tracker.service.js";
 import { localMinutes, recompute } from "./tracker.service.js";
@@ -222,7 +225,8 @@ export async function generateAlerts() {
 
       // Meetings are already inside productiveSeconds; adding them again would
       // fire OVERTIME early for anyone who attended a meeting.
-      const onSite = s.productiveSeconds + away.breakSeconds + away.washroomSeconds;
+      // A running day's stored figure is only as new as the last clock or break action, so work it out now.
+      const onSite = freshProductiveSeconds(s, new Date()) + away.breakSeconds + away.washroomSeconds;
       if (onSite > overtimeAfter) {
         const over = Math.round((onSite - dailySeconds) / 60);
         await raise(
@@ -317,6 +321,8 @@ export async function generateAlerts() {
 
 export function startTrackerScheduler() {
   const run = async () => {
+    if (isQuiet()) return; // the first run after quiet hours catches up; close times come from the records, not from when this runs
+    markBreakOpen(); // safety net: the watch looks again at least every 15 minutes
     try {
       const closed = await closeStaleSessions();
       // A meeting nobody ended is closed here, credited only up to the
@@ -342,7 +348,10 @@ export function startTrackerScheduler() {
   run();
   setInterval(run, INTERVAL_MINUTES * 60 * 1000);
   // People on a break are checked every minute, so the long-break alarm is immediate rather than up to 15 minutes late.
-  const watch = () => watchLongBreaks().catch((e) => console.error("[scheduler] long-break watch failed:", e));
+  const watch = () => {
+    if (isQuiet() || !breakMayBeOpen()) return; // nobody on a break: no database call, so it can sleep
+    void watchLongBreaks().catch((e) => console.error("[scheduler] long-break watch failed:", e));
+  };
   setInterval(watch, 60 * 1000);
   console.log(`Tracker scheduler started (every ${INTERVAL_MINUTES} minutes)`);
 }

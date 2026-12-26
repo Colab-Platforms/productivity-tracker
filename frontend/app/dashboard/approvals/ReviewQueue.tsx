@@ -284,12 +284,10 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
   useEffect(() => {
     if (waitingForDates || !ready) return;
     let cancelled = false;
-    let lastFetch = Date.now();
     const go = async () => {
       try {
         const next = await call<Queue>(path);
         if (cancelled) return;
-        lastFetch = Date.now();
         setQueue(next);
         setToday(next.date);
         setError("");
@@ -299,7 +297,7 @@ export default function ReviewQueue({ allowEmployee = false }: { allowEmployee?:
     };
     void go();
     const poll = setInterval(() => {
-      if (!connectedRef.current || Date.now() - lastFetch > 5 * 60_000) void go();
+      if (!connectedRef.current && !document.hidden) void go(); // backup only while the live connection is down
     }, 30000);
     return () => {
       cancelled = true;

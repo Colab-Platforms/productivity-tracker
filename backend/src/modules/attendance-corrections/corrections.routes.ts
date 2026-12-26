@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { requireAuth } from "../../middlewares/auth.js";
 import { guardUuidParams, isBadInput } from "../../lib/params.js";
 import * as corrections from "./corrections.service.js";
+import { signalRequestOwner } from "../../lib/refreshSignal.js";
 
 const router = Router();
 guardUuidParams(router);
@@ -76,10 +77,10 @@ router.post("/:id/cancel", run((req) => corrections.cancelRequest(uid(req), pid(
 // HR / Admin (the service checks the role and the company).
 // Manager step: requests from the people who report to this manager (fixed paths, before /:id).
 router.get("/manager/requests", run((req) => corrections.managerRequests(uid(req))));
-router.post("/manager/requests/:id/decide", run((req) => corrections.managerDecide(uid(req), pid(req), req.body?.decision, req.body?.comment)));
+router.post("/manager/requests/:id/decide", run(async (req) => { const out = await corrections.managerDecide(uid(req), pid(req), req.body?.decision, req.body?.comment); await signalRequestOwner("correction", pid(req)); return out; }));
 router.get("/pending-count", run((req) => corrections.pendingCount(uid(req))));
 router.get("/", run((req) => corrections.listForReview(uid(req), { status: req.query.status, from: req.query.from, to: req.query.to, q: req.query.q, teamId: req.query.teamId })));
-router.post("/:id/decide", run((req) => corrections.decide(uid(req), pid(req), req.body?.decision, req.body?.comment, { skipManager: req.body?.skipManager, skipReason: req.body?.skipReason })));
+router.post("/:id/decide", run(async (req) => { const out = await corrections.decide(uid(req), pid(req), req.body?.decision, req.body?.comment, { skipManager: req.body?.skipManager, skipReason: req.body?.skipReason }); await signalRequestOwner("correction", pid(req)); return out; }));
 
 // The employee (own) or HR/Admin (company): one request's details, and its evidence file.
 router.get("/:id", run((req) => corrections.details(uid(req), pid(req))));

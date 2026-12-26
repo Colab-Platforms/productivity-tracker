@@ -10,6 +10,7 @@
 // ===========================================================================
 
 import { Router } from "express";
+import { signalPerson } from "../../lib/refreshSignal.js";
 import { requireAuth, requireRole } from "../../middlewares/auth.js";
 import * as admin from "./admin.service.js";
 import * as importer from "./employeeImport.service.js";
@@ -370,6 +371,7 @@ router.post("/users", async (req, res) => {
 router.patch("/users/:id", async (req, res) => {
   try {
     const out = await editor.updateEmployee(req.user!.userId, id(req.params.id), req.body ?? {});
+    signalPerson(id(req.params.id));
     res.json({ ok: true, changed: out.changed });
   } catch (e) {
     fail(res, e);

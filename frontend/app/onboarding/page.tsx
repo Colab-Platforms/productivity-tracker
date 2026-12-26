@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { clearToken, getToken , API_BASE } from "@/lib/api";
+import { useBackupPoll } from "@/lib/usePoll";
 
 const API = API_BASE;
 
@@ -135,11 +136,7 @@ export default function OnboardingPage() {
     if (data && data.trackerAccessEnabled && !data.mustChangePassword) router.replace("/dashboard");
   }, [data, router]);
 
-  useEffect(() => {
-    if (!data || data.trackerAccessEnabled) return;
-    const t = setInterval(() => void load(), 15000);
-    return () => clearInterval(t);
-  }, [data, load]);
+  useBackupPoll(load, 60_000, false, { enabled: !!data && !data.trackerAccessEnabled, staleMs: 15_000 }); // no signal reaches this page; visible tab only
 
   async function submitKyc() {
     setSubmitting(true);

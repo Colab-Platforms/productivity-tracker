@@ -2,6 +2,7 @@ import { prisma } from "../../lib/prisma.js";
 import { notifyUsers } from "../../lib/notify.js";
 import { platformToday } from "../../lib/dates.js";
 import { managersOf } from "../tasks/tasks.notify.js";
+import { breakGeneration, markNoBreaks } from "./breakFlag.js";
 
 // ---------------------------------------------------------------------------
 // ATTENDANCE / BREAK / REMINDER NOTIFICATIONS (uses the one existing inbox, lib/notify.ts; no new table)
@@ -186,6 +187,7 @@ export async function watchLongBreaks(): Promise<number> {
   const { awayOf, isCountedBreak } = await import("./activityClass.js");
   let sent = 0;
   const now = new Date();
+  const seen = breakGeneration();
   // Sessions with a break running right now (a counted break: lunch, personal, other; discussions and washroom are not breaks).
   const sessions = await prisma.workSession.findMany({
     where: { logoutAt: null, breaks: { some: { endedAt: null } }, user: { status: "ACTIVE", role: { not: "ADMIN" } } },
@@ -196,6 +198,7 @@ export async function watchLongBreaks(): Promise<number> {
     },
     take: 500,
   });
+  if (sessions.length === 0) markNoBreaks(seen);
   for (const s of sessions) {
     const running = s.breaks.find((b) => b.endedAt === null && isCountedBreak({ breakType: b.breakType as never, reason: b.reason }));
     if (!running) continue;

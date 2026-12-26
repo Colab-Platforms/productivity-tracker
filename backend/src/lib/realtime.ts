@@ -61,6 +61,7 @@ export const roomOf = (personId: string) => `person:${personId}`;
 // here and nowhere else, so a manager who can see an employee's tasks does NOT learn that the employee got a notification.
 import { runAs, embeddedDemoConfig, sessionSecret } from "./demoContext.js";
 import { currentPolicy, recordBlockedSession } from "./securityLog.js";
+import { isQuiet } from "./quietHours.js";
 import { clientFromChain, evaluate, trustedProxyCheck } from "./ipPolicy.js";
 
 export const inboxRoom = (userId: string) => `inbox:${userId}`;
@@ -181,7 +182,7 @@ export function startRealtime(httpServer: HttpServer, deps: RealtimeDeps): Serve
 
   // 2. Periodic re-check: a suspended, demoted or moved user loses access without waiting for token expiry.
   const timer = setInterval(async () => {
-    if (!io) return;
+    if (!io || (!deps.recheckEveryMs && isQuiet())) return;
     for (const socket of await io.fetchSockets()) {
       try {
         const fresh = await authenticate(socket.data.token as string);
@@ -190,7 +191,7 @@ export function startRealtime(httpServer: HttpServer, deps: RealtimeDeps): Serve
         /* try again next round */
       }
     }
-  }, deps.recheckEveryMs ?? 3 * 60_000);
+  }, deps.recheckEveryMs ?? 15 * 60_000);
   timer.unref();
 
   return io;

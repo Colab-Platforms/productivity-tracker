@@ -5,6 +5,7 @@ import { apiGet, apiPatch, apiPost } from "@/lib/api";
 import { useRealtime } from "@/lib/realtime";
 import { Modal } from "../../_employees/Modal";
 import { opensPhrase } from "../when";
+import { useBackupPoll } from "@/lib/usePoll";
 
 // ---------------------------------------------------------------------------
 // IN-PERSON MEETING PARTICIPATION (screens)
@@ -271,10 +272,10 @@ export function ParticipationPanel({ meetingId }: { meetingId: string }) {
 
   useEffect(() => {
     const t = setTimeout(() => void load(), 0);
-    const poll = setInterval(() => void load(), 20000); // a fallback if the live connection is down
-    return () => { clearTimeout(t); clearInterval(poll); };
+    return () => clearTimeout(t);
   }, [load]);
-  useRealtime(["meetings:changed"], load); // somebody joined or ended: the list updates by itself
+  const { connected } = useRealtime(["meetings:changed", "tasks:changed"], load); // somebody joined or ended: the list updates by itself
+  useBackupPoll(load, 20000, connected);
 
   if (error && !data) return <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>;
   if (!data) return <div className="skeleton h-40" aria-busy="true" />;

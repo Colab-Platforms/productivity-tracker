@@ -116,12 +116,10 @@ export default function TasksPerformancePage() {
   useEffect(() => {
     if (!path || !ready || !allowed) return;
     let cancelled = false;
-    let last = Date.now();
     const go = async () => {
       try {
         const q = await apiGet<Queue>(path);
         if (cancelled) return;
-        last = Date.now();
         setQueue(q);
         setToday(q.date);
         setError("");
@@ -130,7 +128,7 @@ export default function TasksPerformancePage() {
       }
     };
     void go();
-    const poll = setInterval(() => { if (!connectedRef.current || Date.now() - last > 5 * 60_000) void go(); }, 30000);
+    const poll = setInterval(() => { if (!connectedRef.current && !document.hidden) void go(); }, 30000);
     return () => { cancelled = true; clearInterval(poll); };
   }, [path, ready, allowed, reload]);
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiGet } from "@/lib/api";
+import { useRealtime } from "@/lib/realtime";
 import { useMe } from "../layout";
 import { clockTime, dayLabel, hm } from "../reports/_team/format";
 import FilterBar from "../_filters/FilterBar";
@@ -118,6 +119,9 @@ export default function AttendanceCalendarPage() {
     const t = setTimeout(load, 0);
     return () => clearTimeout(t);
   }, [load, ready]);
+
+  // A correction, leave approval or attendance change elsewhere updates this screen without a reload.
+  useRealtime(["tasks:changed"], () => { if (ready) void load(); });
 
   const byKey = useMemo(() => new Map((data?.rows ?? []).map((r) => [`${r.userId}|${r.date}`, r])), [data]);
   const personById = useMemo(() => new Map((data?.people ?? []).map((p) => [p.id, p])), [data]);

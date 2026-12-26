@@ -15,6 +15,7 @@ import { prisma } from "../../lib/prisma.js";
 import { ownerAdminIds } from "../../lib/owner.js";
 import { getPinnedCompany } from "../../lib/deployment.js";
 import { platformToday } from "../../lib/dates.js";
+import { isQuiet } from "../../lib/quietHours.js";
 import { sendOnboardingReminders } from "./onboarding.reminders.js";
 import { runDocumentDeadlineAlerts } from "../documents/documentDeadline.js";
 
@@ -97,6 +98,7 @@ export async function generateOnboardingAlerts(): Promise<number> {
 
 export function startOnboardingScheduler() {
   const tick = async () => {
+    if (isQuiet()) return;
     try {
            const raised = await generateOnboardingAlerts();
       await sendOnboardingReminders();

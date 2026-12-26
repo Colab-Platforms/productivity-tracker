@@ -13,6 +13,8 @@ import { Modal } from "../_employees/Modal";
 import { addDays, rangeFor, type Preset } from "../reports/_team/ranges";
 import { downloadCsv } from "../reports/_team/format";
 import { downloadReportXlsx, type Col } from "../reports/_team/reportXlsx";
+import { useBackupPoll } from "@/lib/usePoll";
+import { useRealtime } from "@/lib/realtime";
 
 type Person = { name: string; employeeCode: string | null; company: string; department: string | null; designation: string | null; manager: string | null; allowanceMinutes: number | null; allowanceSource: "TEAM" | "COMPANY" | null };
 type Brk = { id: string; userId: string; day: string; breakType: string; startedAt: string; endedAt: string | null; seconds: number; open: boolean; allowanceSeconds: number | null; excessSeconds: number | null; status: "ACTIVE" | "COMPLETED" | "EXCEEDED"; correctedDurationSeconds?: number | null };
@@ -89,7 +91,8 @@ export default function BreakManagement() {
   useEffect(() => { void load(); setPage(1); }, [load]);
   // While today is in view, refresh every 30 s and tick the running breaks every second (no end time is invented: the elapsed time grows).
   const live = !!range && range.to >= today;
-  useEffect(() => { if (!live) return; const t = setInterval(() => void load(), 30000); return () => clearInterval(t); }, [live, load]);
+  const { connected } = useRealtime(["tasks:changed"], () => { if (live) void load(); }); // a break started or ended
+  useBackupPoll(load, 30000, connected, { enabled: live });
   useEffect(() => { if (!live) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [live]);
   const drift = res ? Math.max(0, (now - Date.parse(res.generatedAt)) / 1000) : 0;
   const secsOf = (b: Brk) => (b.open ? b.seconds + drift : b.seconds);

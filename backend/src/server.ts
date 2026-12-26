@@ -54,6 +54,7 @@ import { requireTrackerAccess } from "./middlewares/trackerGate.js";
 import { startTrackerScheduler } from "./modules/tracker/tracker.scheduler.js";
 import { startOnboardingScheduler } from "./modules/onboarding/onboarding.scheduler.js";
 import { textFields } from "./middlewares/textFields.js";
+import { isQuiet } from "./lib/quietHours.js";
 import { audit } from "./middlewares/audit.js";
 
 const app = express();
@@ -220,7 +221,7 @@ if (isDemo) {
   if (cfg.ok) {
     console.log("[demo] embedded demo area is ON at /api/demo-app (own database, own secret, own password).");
     const dbName = demoName(cfg.url);
-    const tick = () => runInDemo(async () => { if (!(await hasDemoMarker())) return; const { refreshIfStale } = await import("./modules/demo/demoSeed.js"); await refreshIfStale(dbName); }).catch((e) => console.error("[demo] refresh failed:", e instanceof Error ? e.message : e));
+    const tick = () => isQuiet() ? Promise.resolve() : runInDemo(async () => { if (!(await hasDemoMarker())) return; const { refreshIfStale } = await import("./modules/demo/demoSeed.js"); await refreshIfStale(dbName); }).catch((e) => console.error("[demo] refresh failed:", e instanceof Error ? e.message : e));
     void tick(); setInterval(() => void tick(), 30 * 60_000).unref();
   } else if (cfg.problem !== "not configured") console.error("[demo] embedded demo is OFF: " + cfg.problem);
 }

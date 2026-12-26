@@ -1,3 +1,5 @@
+import { markBreakOpen } from "./breakFlag.js";
+import { emitTaskChange } from "../../lib/realtime.js";
 import { trackerOpen } from "../../lib/trackerAccess.js";
 import { pauseRunningTasks, resumePausedTasks } from "../tasks/tasks.meetingPause.js";
 import { prisma } from "../../lib/prisma.js";
@@ -103,7 +105,16 @@ export async function recompute(sessionId: string, db: SessionDb = prisma) {
   });
   if (!session) throw new Error("SESSION_NOT_FOUND");
 
-  const now = new Date();
+  const { breakSeconds, meetingSeconds, productiveSeconds } = totalsFrom(session, new Date());
+  return db.workSession.update({
+    where: { id: sessionId },
+    data: { breakSeconds, meetingSeconds, productiveSeconds },
+    include: { breaks: true, meetings: true },
+  });
+}
+
+// The three totals as of `now`, worked out from the rows. No database access: reading the timer must not write.
+function totalsFrom(session: { loginAt: Date; logoutAt: Date | null; breaks: Parameters<typeof splitAwayTime>[0]; meetings: { approvalStatus: unknown; startedAt: Date | null; endedAt: Date | null }[] }, now: Date) {
   const end = session.logoutAt ?? now;
   const elapsed = Math.max(
     0,
@@ -130,11 +141,7 @@ export async function recompute(sessionId: string, db: SessionDb = prisma) {
   // Every away row (break or washroom) comes out of the day, so productive time is the same figure it always was.
   const productiveSeconds = Math.max(0, elapsed - breakSeconds - washroomSeconds);
 
-  return db.workSession.update({
-    where: { id: sessionId },
-    data: { breakSeconds, meetingSeconds, productiveSeconds },
-    include: { breaks: true, meetings: true },
-  });
+  return { breakSeconds, meetingSeconds, productiveSeconds };
 }
 
 export async function getActiveSession(userId: string) {
@@ -163,7 +170,8 @@ export async function getActiveSession(userId: string) {
   const projects = ctx.user.teamMemberships.map((m) => ({ id: m.team.id, name: m.team.name }));
   if (!session) return { session: null, config: ctx.config, hostsOpenMeeting, projects };
 
-  const fresh = await recompute(session.id);
+  // Worked out in memory. The stored columns are written by recompute() on every clock, break and meeting action.
+  const fresh = { ...session, ...totalsFrom(session, new Date()) };
   const { washroomSeconds, discussionSeconds } = splitAwayTime(fresh.breaks, new Date());
   return { session: { ...fresh, washroomSeconds, discussionSeconds }, config: ctx.config, hostsOpenMeeting, projects };
 }
@@ -361,6 +369,7 @@ export async function startBreak(userId: string, breakType: string, remark?: unk
     },
   });
 
+  markBreakOpen(); // the long-break watch has something to look at
   return recompute(session.id);
 }
 
@@ -587,6 +596,7 @@ export async function endMeetingForAll(managerId: string) {
   // the live meeting is over: the tasks it stopped run again (for each person who had joined it)
   const sess = await prisma.workSession.findMany({ where: { id: { in: Array.from(new Set(open.map((m) => m.workSessionId))) } }, select: { userId: true } });
   for (const u of new Set(sess.map((x) => x.userId))) await resumePausedTasks(u);
+  for (const u of new Set(sess.map((x) => x.userId))) emitTaskChange({ taskId: "meeting", ownerId: u, action: "status" }); // their screens re-read at once
 
   return { ok: true, ended: open.length };
 }
@@ -595,6 +605,19 @@ export async function endMeetingForAll(managerId: string) {
 // only up to the limit - the hours after that were not a meeting, they were
 // somebody forgetting to press a button, and paying for them would quietly
 // inflate everyone's productive time.
+
+// Tell the screens that show these sessions to re-read (signal only, no content). Never throws.
+async function signalSessions(sessionIds: Iterable<string>): Promise<void> {
+  try {
+    const ids = Array.from(new Set(sessionIds));
+    if (!ids.length) return;
+    const rows = await prisma.workSession.findMany({ where: { id: { in: ids } }, select: { userId: true } });
+    for (const u of new Set(rows.map((r) => r.userId))) emitTaskChange({ taskId: "session", ownerId: u, action: "updated" });
+  } catch {
+    /* a signal problem never fails a clean-up */
+  }
+}
+
 export async function closeStaleMeetings(): Promise<number> {
   const cutoff = new Date(Date.now() - MAX_MEETING_HOURS * 3600_000);
 

@@ -23,6 +23,7 @@ import { apiGet, apiPost, clearToken, getToken } from "@/lib/api";
 import { useRealtime } from "@/lib/realtime";
 import { desktopAlert, ping } from "@/lib/chatAlert";
 import { setPlatformTimezone } from "@/lib/time";
+import { useBackupPoll } from "@/lib/usePoll";
 
 export type Me = {
   id: string;
@@ -470,23 +471,20 @@ export default function DashboardLayout({
   }, [meId]);
 
   // Query Desk / Complaint Centre: how many items are waiting for this person (queries to answer, corrections to decide, information asked of them).
-  // Refreshed every minute and when the tab is focused.
+  // Refreshed on a new notification and on every page change; polled only while the live connection is down.
   const hasMe = !!me;
-  useEffect(() => {
+  const loadBadge = () => {
     if (!hasMe) return;
-    const load = () => {
-      apiGet<{ badge: number }>("/queries/counts")
-        .then((r) => setPendingQueries(r.badge))
-        .catch(() => undefined);
-    };
-    load();
-    const timer = setInterval(load, 60_000);
-    window.addEventListener("focus", load);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", load);
-    };
+    apiGet<{ badge: number }>("/queries/counts")
+      .then((r) => setPendingQueries(r.badge))
+      .catch(() => undefined);
+  };
+  useEffect(() => {
+    loadBadge();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasMe, pathname]);
+  const { connected: badgeLive } = useRealtime(["notifications:changed"], loadBadge);
+  useBackupPoll(loadBadge, 60_000, badgeLive, { enabled: hasMe });
 
   // Chat: unread messages across all conversations. Refreshed the moment the server says a conversation changed, and on focus.
   const loadChatUnread = () => {
@@ -507,10 +505,11 @@ export default function DashboardLayout({
   useEffect(() => {
     if (!hasMe) return;
     loadChatUnread();
-    const timer = setInterval(loadChatUnread, chatLive ? 5 * 60_000 : 30_000);
+    // no timer while the live connection is up: the chat:changed signal and focus cover it
+    const timer = chatLive ? null : setInterval(loadChatUnread, 30_000);
     window.addEventListener("focus", loadChatUnread);
     return () => {
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       window.removeEventListener("focus", loadChatUnread);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

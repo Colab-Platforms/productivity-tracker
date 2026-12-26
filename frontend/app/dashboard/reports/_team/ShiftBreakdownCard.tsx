@@ -8,6 +8,7 @@ import { downloadReportXlsx, secondsOfDay, type Col } from "./reportXlsx";
 import { describeFilters } from "./exportMeta";
 import ExportButtons from "./ExportButtons";
 import { useMe } from "../../layout";
+import { useBackupPoll } from "@/lib/usePoll";
 
 // Shift breakdown: how each person spent one day. Used on Reports & Analytics and on Team Attendance.
 // Data: GET /team-attendance/shift-breakdown?date=YYYY-MM-DD (the manager's own people only).
@@ -56,12 +57,9 @@ export default function ShiftBreakdownCard({ filters, ready = true, onScope }: {
   useEffect(() => {
     if (!ready) return;
     const first = setTimeout(() => void load(date), 0);
-    const poll = setInterval(() => void load(date), 60000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(poll);
-    };
+    return () => clearTimeout(first);
   }, [date, load, ready]);
+  useBackupPoll(() => load(date), 0, false, { enabled: ready, staleMs: 60_000 }); // no timer: reload when the person comes back to it
 
   const tz = shift?.timezone ?? "Asia/Kolkata";
 

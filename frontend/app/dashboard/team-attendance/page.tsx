@@ -10,6 +10,7 @@ import FilterBar from "../_filters/FilterBar";
 import { filterQuery, useFilterOptions, useHrFilters } from "../_filters/useHrFilters";
 import { useMe } from "../layout";
 import HuddleWord from "../_shell/HuddleWord";
+import { useBackupPoll } from "@/lib/usePoll";
 
 // ATTENDANCE (live): the ONE screen for who is working right now. It replaces the two earlier screens "Your team
 // today" and "Team Attendance", and keeps everything from both: the live board, the alerts panel and meeting invites.
@@ -135,16 +136,13 @@ export default function AttendancePage() {
     }
   }, [ready, query]);
 
-  // A clock-in, a break, or joining / leaving a Team Huddle changes someone's activity: re-read the board at once instead of waiting for the 15-second refresh.
-  useRealtime(["tasks:changed"], () => void loadLive());
+  // A clock-in, a break, or joining / leaving a Team Huddle changes someone's activity, and a new alert arrives as a notification: re-read at once.
+  const { connected } = useRealtime(["tasks:changed", "notifications:changed"], () => void loadLive());
+  useBackupPoll(loadLive, 15000, connected); // only while the live connection is down
 
   useEffect(() => {
     const first = setTimeout(loadLive, 0);
-    const poll = setInterval(loadLive, 15000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(poll);
-    };
+    return () => clearTimeout(first);
   }, [loadLive]);
 
   useEffect(() => {

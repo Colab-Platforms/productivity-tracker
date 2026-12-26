@@ -53,6 +53,7 @@ import {
   spanDays,
 } from "./_timesheet/time";
 import type { Timesheet, TsSession } from "./_timesheet/types";
+import { useBackupPoll } from "@/lib/usePoll";
 
 type Break = {
   id: string;
@@ -300,16 +301,14 @@ export default function TodayView() {
 
   useEffect(() => {
     load();
-    const poll = setInterval(load, 20000);
-    const tick = setInterval(() => forceTick((n) => n + 1), 1000);
-    return () => {
-      clearInterval(poll);
-      clearInterval(tick);
-    };
+    const tick = setInterval(() => forceTick((n) => n + 1), 1000); // the live timer: browser only, no request
+    return () => clearInterval(tick);
   }, [load]);
 
   // Joining or ending a Team Huddle changes the counter at once, not at the next poll.
-  useRealtime(["meetings:changed"], load);
+  // A clock, break, meeting or task change elsewhere arrives as a signal; the 20 s poll runs only while the live connection is down.
+  const { connected } = useRealtime(["meetings:changed", "tasks:changed"], load);
+  useBackupPoll(load, 20000, connected, { staleMs: Infinity }); // returning to the tab is handled just below
 
   // A hidden tab has its timers throttled, so the poll above may not have run
   // for a minute. Re-sync the instant someone comes back to the window.

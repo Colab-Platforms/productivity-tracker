@@ -5,7 +5,7 @@
 // of the truth that can drift from the first.
 
 import { prisma } from "../../lib/prisma.js";
-import { awayOf, isCountedBreak, recordedRowSeconds } from "../tracker/activityClass.js";
+import { awayOf, freshProductiveSeconds, isCountedBreak, recordedRowSeconds } from "../tracker/activityClass.js";
 import { earlyLogoutLabel, isEarlyLogoutDay, stayedUntil } from "./earlyLogout.logic.js";
 import { loadEarlyLogoutPolicy } from "./earlyLogout.js";
 import { isLateClockInHalfDay, LATE_HALF_DAY_FROM, lateHalfDayRemark } from "../team-attendance/arrival.logic.js";
@@ -374,8 +374,15 @@ export async function getMonthAttendanceBulk(
 
       // A day can have more than one session if somebody clocked in twice.
       // Hours add up; the first login and last logout bound the day.
+      // A session still running today is worked out live: the stored total only changes on clock, break
+      // and meeting actions, so reading it would be stale.
+      const liveNow = new Date();
       const productiveSeconds = daySessions.reduce(
-        (sum, s) => sum + s.productiveSeconds,
+        (sum, s) =>
+          sum +
+          (!s.logoutAt && liveNow.getTime() - s.loginAt.getTime() < 20 * 3600_000
+            ? freshProductiveSeconds({ ...s, status: "ACTIVE" }, liveNow)
+            : s.productiveSeconds),
         0,
       );
       // Break = Tea/Lunch/Personal/Other; Washroom is reported on its own and is not break time.
