@@ -65,6 +65,7 @@ const near = (a, b, tol = 10) => Math.abs(a - b) <= tol;
   for (const [type, a, b] of [["TEA", 60, 75], ["WASHROOM", 120, 130]]) await q(`insert into tracker_breaks (id,"workSessionId","breakType","startedAt","endedAt","durationSeconds","autoClosed","createdAt") values (gen_random_uuid(),$1,$2,$3,$4,$5,false,now())`, [s3, type, t3(a), t3(b), (b - a) * 60]);
 
   console.log("\n## 1. Tea, Lunch and Personal are break; Washroom is not");
+  const storedBefore = (await q(`select "breakSeconds", "productiveSeconds" from work_sessions where id=$1`, [s1]))[0];
   const ses = await call("GET", "/tracker/session", E1.tok);
   ok("the session loads", ses.s === 200 && !!ses.b.session, ses);
   const S = ses.b.session;
@@ -75,7 +76,7 @@ const near = (a, b, tol = 10) => Math.abs(a - b) <= tol;
   const budget = ses.b.config.breakBudgetMinutes * MIN;
   ok("remaining break allowance = budget - 35 min (the 7 min washroom does not reduce it)", budget - S.breakSeconds === budget - 35 * MIN);
   ok("the washroom row is kept in the activity history, as a washroom row", S.breaks.some((b) => b.breakType === "WASHROOM") && S.breaks.length === 4);
-  ok("the stored break column is now written the new way (35 min)", (await q(`select "breakSeconds" from work_sessions where id=$1`, [s1]))[0].breakSeconds === 35 * MIN);
+  ok("reading the session writes nothing (stored columns are written by clock and break actions)", JSON.stringify((await q(`select "breakSeconds", "productiveSeconds" from work_sessions where id=$1`, [s1]))[0]) === JSON.stringify(storedBefore));
 
   console.log("\n## 2. Every screen agrees for the same person and day");
   const ts = (await call("GET", "/tracker/timesheet", E1.tok)).b;

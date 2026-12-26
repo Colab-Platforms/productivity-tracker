@@ -102,7 +102,8 @@ type Item = {
   isMine: boolean;
 };
 
-export async function listQueries(userId: string, f: ListFilters = {}) {
+// `openOnly` is for the sidebar badge: only unfinished items can need anyone, so finished ones are not even read.
+export async function listQueries(userId: string, f: ListFilters = {}, { openOnly = false }: { openOnly?: boolean } = {}) {
   const me = await who(userId);
   const { viewer } = me;
   const wantKind = f.kind === "TICKET" || f.kind === "CORRECTION" ? f.kind : null;
@@ -120,7 +121,7 @@ export async function listQueries(userId: string, f: ListFilters = {}) {
             ? {}
             : { OR: [{ raisedById: userId }, { platformId: { in: viewer.access.ids } }] };
     const rows = await prisma.ticket.findMany({
-      where,
+      where: openOnly ? { AND: [where, { status: { notIn: ["RESOLVED", "CLOSED", "REJECTED"] } }] } : where,
       select: {
         id: true, reference: true, platformId: true, category: true, status: true, subject: true, dueAt: true, resolvedAt: true, createdAt: true, raisedById: true, assignedToId: true,
         raisedBy: { select: { id: true, firstName: true, lastName: true, employeeCode: true } },
@@ -174,14 +175,14 @@ export async function listQueries(userId: string, f: ListFilters = {}) {
         needsYou: open && !mineFlag, isMine: mineFlag,
       });
     };
-    const mine = (await corrections.listMine(userId)).requests;
+    const mine = openOnly ? [] : (await corrections.listMine(userId)).requests; // one's own correction never needs oneself
     for (const r of mine) add(r as never, true);
     if (!onlyMine && viewer.role === "MANAGER") {
       const t = await corrections.managerRequests(userId);
       for (const r of [...(t.pending as never[]), ...(t.answered as never[])]) if (r) add(r, false);
     }
     if (!onlyMine && (viewer.role === "HR" || viewer.role === "ADMIN")) {
-      for (const r of (await corrections.listForReview(userId, {})).requests) add(r as never, (r as { employee?: { id: string } }).employee?.id === userId);
+      for (const r of (await corrections.listForReview(userId, openOnly ? { status: "PENDING" } : {})).requests) add(r as never, (r as { employee?: { id: string } }).employee?.id === userId);
     }
   }
 
@@ -221,7 +222,7 @@ export async function listQueries(userId: string, f: ListFilters = {}) {
 // ---------------------------------------------------------------------------------------------------------------------------
 
 export async function counts(userId: string) {
-  const l = await listQueries(userId, {});
+  const l = await listQueries(userId, {}, { openOnly: true });
   const d = await dept.needsYouCount(userId); // department requests waiting for this person (approve, take, confirm)
   return { badge: l.summary.needsYou + d, needsYou: l.summary.needsYou + d };
 }

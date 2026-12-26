@@ -1,4 +1,5 @@
 import { prisma } from "../../lib/prisma.js";
+import { freshProductiveSeconds } from "../tracker/activityClass.js";
 import { leftStatuses } from "../../lib/userStatus.js";
 import { NOT_ADMIN } from "../../lib/tracked.js";
 import { accessFor, groupAdminIds, scopeWhere } from "../../lib/companyAccess.js";
@@ -39,7 +40,7 @@ export async function overview(adminId: string) {
     getAttendanceCalendar(adminId, { from: iso(from), to: iso(today) }),
     leaveOverview(adminId),
     prisma.leaveDay.groupBy({ by: ["date"], where: { ...scope, date: { gte: today, lte: soon }, user: { status: { notIn: await leftStatuses() } } }, _count: { _all: true } }),
-    prisma.workSession.findMany({ where: { ...scope, date: { gte: from, lte: today } }, select: { userId: true, date: true, productiveSeconds: true } }),
+    prisma.workSession.findMany({ where: { ...scope, date: { gte: from, lte: today } }, select: { userId: true, date: true, loginAt: true, logoutAt: true, status: true, productiveSeconds: true, breakSeconds: true, breaks: { select: { breakType: true, reason: true, startedAt: true, endedAt: true, correctedDurationSeconds: true } } } }),
     activeTasks().then((live) => prisma.dailyTask.findMany({ where: { ...scope, date: { gte: from, lte: today }, status: { not: "CANCELLED" }, ...live }, select: { id: true, date: true, status: true, approvalStatus: true, outcome: true } })),
     listLogs(adminId, { pageSize: 25 }).then((r) => r.items.slice(0, 8)).catch(() => []),
   ]);
@@ -71,7 +72,8 @@ export async function overview(adminId: string) {
   const prod = days.map((date) => {
     const day = sessions.filter((s) => iso(s.date) === date);
     const who = new Set(day.map((s) => s.userId));
-    const seconds = day.reduce((n, s) => n + s.productiveSeconds, 0);
+    const nowT = new Date();
+    const seconds = day.reduce((n, s) => n + (!s.logoutAt && nowT.getTime() - s.loginAt.getTime() < 20 * 3600_000 ? freshProductiveSeconds(s, nowT) : s.productiveSeconds), 0);
     return { date, people: who.size, avgHours: who.size ? Math.round((seconds / who.size / 3600) * 10) / 10 : 0 };
   });
 
