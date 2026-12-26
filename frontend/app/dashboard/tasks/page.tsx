@@ -223,12 +223,8 @@ function TasksPageInner() {
 
   useEffect(() => {
     void load();
-    let last = Date.now();
     const poll = setInterval(() => {
-      if (!connectedRef.current || Date.now() - last > 5 * 60_000) {
-        last = Date.now();
-        void load();
-      }
+      if (!connectedRef.current && !document.hidden) void load(); // backup only while the live connection is down
     }, 30000);
     return () => clearInterval(poll);
   }, [load]);

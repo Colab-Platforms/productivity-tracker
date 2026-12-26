@@ -10,6 +10,7 @@ import { describeFilters } from "./exportMeta";
 import ExportButtons from "./ExportButtons";
 import { useMe } from "../../layout";
 import { ARRIVAL_CHIP, ARRIVAL_LABEL, lateDetail, lateRemarkText } from "./lateRemark";
+import { useBackupPoll } from "@/lib/usePoll";
 
 // Attendance report: one row per person per day for a date range.
 // Data: GET /team-attendance/attendance. Finished days use the same attendance engine as salary and Reports, so the
@@ -156,11 +157,7 @@ export default function AttendanceReport({ filters, ready = true, onScope, self 
 
   // A day that includes today has people still working: keep it fresh while the page stays open.
   const includesToday = !!report && report.to >= report.today;
-  useEffect(() => {
-    if (!includesToday) return;
-    const poll = setInterval(() => void load(), 60000);
-    return () => clearInterval(poll);
-  }, [includesToday, load]);
+  useBackupPoll(load, 0, false, { enabled: includesToday, staleMs: 60_000 }); // a report: no timer, reload when the person comes back to it
 
   const rows = report?.rows ?? [];
   const k = report?.kpis;

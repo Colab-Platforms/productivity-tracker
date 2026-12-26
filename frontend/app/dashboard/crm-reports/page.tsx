@@ -7,6 +7,7 @@ import { apiGet } from "@/lib/api";
 import { homeFor } from "@/lib/roleHome";
 import { useMe } from "../layout";
 import { PRESETS, TABS, buildSections, chartFor, employeeChoices, filterByEmployee, formatValue, isStale, labelOf, numericOf, paginate, type Envelope, type Section, type Table, type TabKey } from "./view";
+import { useBackupPoll } from "@/lib/usePoll";
 
 // CRM REPORTS: one page, one sidebar entry, one allowed person (decided by the server). Every figure is the CRM's own answer, passed through the HRMS server.
 const REFRESH_MS = 5 * 60_000;
@@ -80,9 +81,8 @@ function Reports() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setEnv(null);
     load();
-    const t = setInterval(load, REFRESH_MS);
-    return () => clearInterval(t);
   }, [load]);
+  useBackupPoll(load, REFRESH_MS); // external data, no signal possible; visible tab only
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);

@@ -120,15 +120,11 @@ export function useApi<T>(path: string | null, reload: number) {
   return { data: res?.data ?? null, error: res && res.path === path ? (res.error ?? "") : "" };
 }
 
-// While the live connection is up the page only re-checks every 5 minutes; while it is down, every 30 seconds.
+// While the live connection is up there is no polling; while it is down, a visible page re-checks every 30 seconds.
 export function useFallbackPoll(connected: boolean, bump: () => void) {
   useEffect(() => {
-    let last = Date.now();
     const t = setInterval(() => {
-      if (!connected || Date.now() - last > 5 * 60_000) {
-        last = Date.now();
-        bump();
-      }
+      if (!connected && !document.hidden) bump();
     }, 30_000);
     return () => clearInterval(t);
   }, [connected, bump]);

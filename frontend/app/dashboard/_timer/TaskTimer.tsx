@@ -62,8 +62,8 @@ export function useLiveSeconds(timer: TaskTimerData | undefined | null): number 
 
 /**
  * The timer line of a task card: "Time spent 02h 14m 35s" (live), when it started, when it was submitted, and "Paused due to break / clock-out" when the task is
- * In Progress but the person is away. Older work reads "Not tracked". `onStale` is called once a minute while the clock runs, so a page can refresh the figures
- * (a break or a clock-out that happened elsewhere then shows up without a manual reload).
+ * In Progress but the person is away. Older work reads "Not tracked". `onStale` is called after a resume so the page can re-read.
+ * A break or a clock-out that happened elsewhere reaches the page as a `tasks:changed` signal, so there is no timer for it.
  */
 export function TaskTimer({ timer, status, onStale, compact = false, taskId, onResumed }: { timer?: TaskTimerData | null; status?: string; onStale?: () => void; compact?: boolean; taskId?: string; onResumed?: () => void }) {
   const [resuming, setResuming] = useState(false);
@@ -71,12 +71,6 @@ export function TaskTimer({ timer, status, onStale, compact = false, taskId, onR
   const me = useMe();
   const tz = me?.platform?.timezone ?? "Asia/Kolkata";
   const live = useLiveSeconds(timer);
-  const open = !!timer?.running || !!timer?.pausedReason;
-  useEffect(() => {
-    if (!onStale || !open) return;
-    const id = setInterval(onStale, 60_000);
-    return () => clearInterval(id);
-  }, [onStale, open]);
 
   const forMeeting = timer?.pausedReason === "HUDDLE" || timer?.pausedReason === "MEETING";
   async function resume() {

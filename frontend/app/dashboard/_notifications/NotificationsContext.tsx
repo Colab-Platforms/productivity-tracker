@@ -99,12 +99,9 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const first = setTimeout(load, 0);
-    let last = Date.now();
+    // Backup only while the live connection is down. A hidden tab still checks then, so its pop-ups are not lost.
     const poll = setInterval(() => {
-      if (!connectedRef.current || Date.now() - last > 5 * 60_000) {
-        last = Date.now();
-        load();
-      }
+      if (!connectedRef.current) load();
     }, 30_000);
     const onFocus = () => load();
     window.addEventListener("focus", onFocus);

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { apiGet } from "@/lib/api";
 import { useSupervisorGate } from "../_routing/useRoleGate";
 import { KpiCard, Muted, Panel, panelLink } from "../_dashboard/widgets";
+import { useBackupPoll } from "@/lib/usePoll";
 
 // ---------------------------------------------------------------------------
 // PRODUCTIVITY SUPERVISOR DASHBOARD. The home of the two Productivity Supervisor accounts: an ordinary employee workspace (their own clock, tasks,
@@ -40,18 +41,15 @@ export default function SupervisorDashboardPage() {
   const [opts, setOpts] = useState<Opts | null>(null);
   const [error, setError] = useState("");
 
+  const load = useCallback(() => {
+    Promise.all([apiGet<Live>("/team-attendance/live"), apiGet<Queue>("/tasks/review/queue"), apiGet<Opts>("/hr-filters/options")])
+      .then(([l, q, o]) => { setLive(l); setQueue(q); setOpts(o); setError(""); })
+      .catch((e: Error) => setError(e.message));
+  }, []);
   useEffect(() => {
-    if (!allowed) return;
-    let stop = false;
-    const load = () => {
-      Promise.all([apiGet<Live>("/team-attendance/live"), apiGet<Queue>("/tasks/review/queue"), apiGet<Opts>("/hr-filters/options")])
-        .then(([l, q, o]) => { if (!stop) { setLive(l); setQueue(q); setOpts(o); setError(""); } })
-        .catch((e: Error) => { if (!stop) setError(e.message); });
-    };
-    load();
-    const t = setInterval(load, 60_000);
-    return () => { stop = true; clearInterval(t); };
-  }, [allowed]);
+    if (allowed) load();
+  }, [allowed, load]);
+  useBackupPoll(load, 0, false, { enabled: allowed, staleMs: 60_000 }); // no timer: reload when the person comes back to it
 
   if (!me || !allowed) return null;
   const tasks = queue?.all ?? [];

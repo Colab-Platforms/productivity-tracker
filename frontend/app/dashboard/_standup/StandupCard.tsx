@@ -7,6 +7,7 @@ import { useRealtime } from "@/lib/realtime";
 import { Modal } from "../_employees/Modal";
 import { InviteResponse, JoinControl, type TrackedFields } from "../meetings/_participation/Participation";
 import EndHuddle from "../meetings/_participation/EndHuddle";
+import { useBackupPoll } from "@/lib/usePoll";
 
 // ---------------------------------------------------------------------------
 // STAND-UP CARD on the dashboard
@@ -98,11 +99,22 @@ export default function StandupCard() {
 
   useEffect(() => {
     const first = setTimeout(() => void load(), 0);
-    const poll = setInterval(() => void load(), 60_000); // a fallback if the live connection is down, and it opens the join window on time
     const tick = setInterval(() => setNow(Date.now()), 30_000);
-    return () => { clearTimeout(first); clearInterval(poll); clearInterval(tick); };
+    return () => { clearTimeout(first); clearInterval(tick); };
   }, [load]);
-  useRealtime(["meetings:changed"], load);
+  const { connected } = useRealtime(["meetings:changed", "notifications:changed"], load);
+  useBackupPoll(load, 60_000, connected);
+  // No signal says "the join window just opened", so ask once at the next moment that changes something: window opens, start, end.
+  useEffect(() => {
+    const t = Date.now();
+    const next = (data?.meetings ?? [])
+      .flatMap((m) => [Date.parse(m.startsAt) - 15 * 60_000, Date.parse(m.startsAt), Date.parse(m.endsAt)])
+      .filter((x) => x > t)
+      .sort((a, b) => a - b)[0];
+    if (!next) return;
+    const id = setTimeout(() => void load(), Math.min(next - t + 1000, 3_600_000));
+    return () => clearTimeout(id);
+  }, [data, load]);
 
   const [dismissed, setDismissed] = useState<string[]>([]);
   if (!data) return null;

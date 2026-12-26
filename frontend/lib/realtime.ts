@@ -24,6 +24,7 @@ type Signal = { eventId: string };
 
 let socket: Socket | null = null;
 let subscribers = 0;
+let resync: ReturnType<typeof setInterval> | null = null;
 
 function acquire(): Socket {
   subscribers += 1;
@@ -36,6 +37,11 @@ function acquire(): Socket {
       reconnectionDelay: 1000,
       reconnectionDelayMax: 10_000,
     });
+    // Team membership can change while a page stays open: ask the server to recompute this socket's rooms. ONE timer for the shared socket,
+    // only while the tab is visible (each resync costs a database read).
+    resync = setInterval(() => {
+      if (socket?.connected && !document.hidden) socket.emit("resync");
+    }, 15 * 60_000);
   }
   return socket;
 }
@@ -45,6 +51,8 @@ function release() {
   if (subscribers === 0 && socket) {
     socket.disconnect();
     socket = null;
+    if (resync) clearInterval(resync);
+    resync = null;
   }
 }
 
@@ -72,6 +80,7 @@ export function useRealtime(events: string[], onChange: () => void): { connected
     const seen = new Set<string>(); // ignore a duplicate delivery of the same event
     let timer: ReturnType<typeof setTimeout> | null = null;
     let hadReady = false;
+    let dropped = false; // "ready" also follows a resync, which must not reload the page: only a real reconnect does
 
     // Several events in a burst (a manager approving five tasks) become one refetch.
     const poke = () => {
@@ -87,10 +96,14 @@ export function useRealtime(events: string[], onChange: () => void): { connected
     };
     const onReady = () => {
       setConnected(true);
-      if (hadReady) poke(); // after a RE-connect, catch up on anything missed while offline
+      if (hadReady && dropped) poke(); // after a RE-connect, catch up on anything missed while offline
       hadReady = true;
+      dropped = false;
     };
-    const onDown = () => setConnected(false);
+    const onDown = () => {
+      dropped = true;
+      setConnected(false);
+    };
 
     const names = eventKey.split("|");
     for (const name of names) s.on(name, onSignal);
@@ -99,14 +112,8 @@ export function useRealtime(events: string[], onChange: () => void): { connected
     s.on("connect_error", onDown);
     if (s.connected) setTimeout(onReady, 0);
 
-    // Team membership can change while a page stays open: ask the server to recompute this socket's rooms.
-    const resync = setInterval(() => {
-      if (s.connected) s.emit("resync");
-    }, 5 * 60_000);
-
     return () => {
       if (timer) clearTimeout(timer);
-      clearInterval(resync);
       for (const name of names) s.off(name, onSignal);
       s.off("ready", onReady);
       s.off("disconnect", onDown);
