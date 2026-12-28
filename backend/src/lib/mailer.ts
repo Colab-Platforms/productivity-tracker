@@ -24,7 +24,14 @@ type Mail = {
   subject: string;
   html: string;
   text?: string;
+  // Where the person's reply goes (for example the recruiter who sent a candidate email), instead of the company sender address.
+  replyTo?: string;
+  // Optional sender shown to the reader: a display name (a company) and/or the part before the @ on the verified domain. The domain itself never changes.
+  fromName?: string;
+  fromLocal?: string;
 };
+
+const RESEND_KEY = process.env.RESEND_API_KEY ?? "";
 
 const API_KEY = process.env.BREVO_API_KEY ?? "";
 
@@ -32,17 +39,40 @@ const HOST = process.env.SMTP_HOST ?? "";
 const PORT = Number(process.env.SMTP_PORT ?? 587);
 const USER = process.env.SMTP_USER ?? "";
 const PASS = process.env.SMTP_PASS ?? "";
-const FROM =
-  process.env.SMTP_FROM ?? (USER ? `Avatar HRMS <${USER}>` : "");
+// SMTP_FROM as typed on the host. Hosts often keep the quotes people type around a value, so surrounding quotes are removed.
+const stripQuotes = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+const FROM = stripQuotes(process.env.SMTP_FROM ?? "") || (USER ? `Avatar HRMS <${USER}>` : "");
+const FROM_RE = /^\s*(.*?)\s*<\s*([^>]+?)\s*>\s*$/;
+const ADDR_OK = /^[^\s<>@"]+@[^\s<>@"]+\.[^\s<>@"]{2,}$/;
+/** True when FROM is a bare address or "Name <address>" with a real address inside. */
+export const fromValid = ADDR_OK.test((FROM_RE.exec(FROM)?.[2] ?? FROM).trim());
+if (FROM && !fromValid) console.error(`[mail] SMTP_FROM is not a valid sender: use  Name <name@yourdomain.com>  or  name@yourdomain.com  (got "${FROM.slice(0, 80)}")`);
+/** The domain of the sender address (for example the one verified in Resend), or null when SMTP_FROM is missing or invalid. */
+export const mailDomain = (): string | null => (fromValid ? ((FROM_RE.exec(FROM)?.[2] ?? FROM).trim().split("@")[1] ?? "").toLowerCase() || null : null);
+/** The From header for one mail: the default sender, or the same domain with another display name / local part. */
+function fromFor(mail: Mail): string {
+  if (!mail.fromName && !mail.fromLocal) return FROM;
+  const m = FROM_RE.exec(FROM);
+  const baseName = m ? m[1] : "";
+  const baseAddr = (m ? m[2] : FROM).trim();
+  const dom = baseAddr.split("@")[1];
+  const local = mail.fromLocal && /^[a-z0-9][a-z0-9._-]{0,60}$/i.test(mail.fromLocal) ? mail.fromLocal : baseAddr.split("@")[0];
+  const name = (mail.fromName ?? baseName).replace(/[<>"\r\n]/g, "").trim();
+  return name ? `${name} <${local}@${dom}>` : `${local}@${dom}`;
+}
 
 const smtpConfigured = Boolean(HOST && USER && PASS);
 const apiConfigured = Boolean(API_KEY && FROM);
+// A malformed SMTP_FROM would only make Resend answer 422 on every mail, so Resend is not used until it is fixed (the log above says what to change).
+const resendConfigured = Boolean(RESEND_KEY && FROM && fromValid);
 
-export const mailConfigured = apiConfigured || smtpConfigured;
+export const mailConfigured = resendConfigured || apiConfigured || smtpConfigured;
 
 // Which route is in use, for the startup log and for diagnosing a live site
 // without guessing.
-export const mailMode: "api" | "smtp" | "none" = apiConfigured
+export const mailMode: "resend" | "api" | "smtp" | "none" = resendConfigured
+  ? "resend"
+  : apiConfigured
   ? "api"
   : smtpConfigured
   ? "smtp"
@@ -53,6 +83,7 @@ export const mailMode: "api" | "smtp" | "none" = apiConfigured
 // should announce itself, not wait to be deduced from a failed send.
 console.log(
   `[mail] mode=${mailMode}` +
+    ` resendKey=${RESEND_KEY ? "present" : "MISSING"}` +
     ` brevoKey=${API_KEY ? `present(${API_KEY.length})` : "MISSING"}` +
     ` from="${FROM}"` +
     ` smtpHost=${HOST || "MISSING"}` +
@@ -102,6 +133,35 @@ function toText(html: string) {
     .trim();
 }
 
+// Resend over HTTPS (port 443, so a host that blocks SMTP cannot stop it). The sender address must be on a domain verified in Resend.
+async function sendViaResend(
+  mail: Mail,
+  text: string,
+): Promise<{ sent: boolean; reason?: string }> {
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${RESEND_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        from: fromFor(mail),
+        to: [mail.to],
+        subject: mail.subject,
+        html: mail.html,
+        text,
+        ...(mail.replyTo ? { reply_to: mail.replyTo } : {}),
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (res.ok) return { sent: true };
+    const body = await res.text().catch(() => "");
+    console.error(`[mail] Resend API ${res.status}: ${body.slice(0, 500)}`);
+    return { sent: false, reason: `RESEND_${res.status}` };
+  } catch (err) {
+    console.error("[mail] Resend API request failed:", err);
+    return { sent: false, reason: err instanceof Error ? err.message : "API_FAILED" };
+  }
+}
+
 async function sendViaApi(
   mail: Mail,
   text: string,
@@ -120,6 +180,7 @@ async function sendViaApi(
       },
       body: JSON.stringify({
         sender,
+        ...(mail.replyTo ? { replyTo: { email: mail.replyTo } } : {}),
         to: [{ email: mail.to }],
         subject: mail.subject,
         htmlContent: mail.html,
@@ -155,6 +216,7 @@ async function sendViaSmtp(
     await t.sendMail({
       from: FROM,
       to: mail.to,
+      ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
       subject: mail.subject,
       html: mail.html,
       text,
@@ -181,6 +243,18 @@ export async function sendMail(mail: Mail): Promise<{
     return { sent: false, reason: "Demo mode: email is switched off." };
   }
 
+  let resendFailure: { sent: boolean; reason?: string } | null = null;
+  if (resendConfigured) {
+    const viaResend = await sendViaResend(mail, text);
+    if (viaResend.sent) {
+      console.log(`[mail] sent via Resend to ${mail.to} - ${mail.subject}`);
+      return viaResend;
+    }
+    // Resend refused: try the other routes that are configured; if none works, Resend's reason is what gets reported.
+    if (!apiConfigured && !smtpConfigured) return viaResend;
+    resendFailure = viaResend;
+  }
+
   if (apiConfigured) {
     const viaApi = await sendViaApi(mail, text);
     if (viaApi.sent) {
@@ -197,7 +271,7 @@ export async function sendMail(mail: Mail): Promise<{
         return viaSmtp;
       }
     }
-    return viaApi;
+    return resendFailure ?? viaApi;
   }
 
   if (smtpConfigured) {
@@ -205,7 +279,7 @@ export async function sendMail(mail: Mail): Promise<{
     if (viaSmtp.sent) {
       console.log(`[mail] sent via SMTP to ${mail.to} - ${mail.subject}`);
     }
-    return viaSmtp;
+    return !viaSmtp.sent && resendFailure ? resendFailure : viaSmtp;
   }
 
   console.log("");
