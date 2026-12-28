@@ -12,7 +12,7 @@ export type AuditAction = (typeof ACTIONS)[number];
 
 export const MODULES = [
   "Authentication", "Attendance", "Tasks", "Employees", "Teams & rules", "Leave", "Tickets", "Documents",
-  "Payroll", "Holidays", "Offers", "Projects", "Policies", "Companies", "Meetings", "Security", "Other",
+  "Payroll", "Holidays", "Offers", "Projects", "Policies", "Companies", "Meetings", "Recruitment", "Security", "Other",
 ] as const;
 
 export type Classified = {
@@ -222,6 +222,12 @@ const RULES: Rule[] = [
   { method: "POST", re: /^\/api\/team-attendance\/targets$/, module: "Teams & rules", action: "UPDATE", summary: "Changed a daily task target", recordType: "DailyTaskTarget" },
   { method: "POST", re: /^\/api\/companies$/, module: "Companies", action: "CREATE", summary: "Added a company" },
   { method: "POST", re: /^\/api\/companies\/:id$/, module: "Companies", action: "UPDATE", summary: "Edited a company", recordType: "Platform" },
+  // Recruit CRM. Previews change nothing and are not logged; the services add the precise summary for every real change.
+  { method: "POST", re: /^\/api\/recruit\/import\/preview$/, module: "Recruitment", action: "OTHER", summary: "Previewed a candidate import", skip: true },
+  { method: "POST", re: /^\/api\/recruit\/candidates\/:id\/email\/preview$/, module: "Recruitment", action: "OTHER", summary: "Previewed a candidate e-mail", skip: true },
+  { method: "POST", re: /^\/api\/recruit\//, module: "Recruitment", action: "UPDATE", summary: "Recruit CRM action", recordType: "RecruitCandidate" },
+  { method: "PUT", re: /^\/api\/recruit\//, module: "Recruitment", action: "UPDATE", summary: "Recruit CRM change", recordType: "RecruitCandidate" },
+  { method: "PATCH", re: /^\/api\/recruit\//, module: "Recruitment", action: "UPDATE", summary: "Recruit CRM change", recordType: "RecruitCandidate" },
 ];
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
