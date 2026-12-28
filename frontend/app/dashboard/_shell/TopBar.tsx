@@ -16,7 +16,7 @@ type Person = { id: string; firstName: string; lastName: string; role: string; e
 
 const iconBtn = "flex h-9 w-9 items-center justify-center rounded-full text-slate-500 hover:bg-[var(--nav-hover)] hover:text-indigo-600";
 
-export default function TopBar({ me, title, onSignOut, collapsed, onToggleSidebar, chatUnread = 0, onOpenChat }: { me: Person; title: string; onSignOut: () => void; collapsed: boolean; onToggleSidebar: () => void; chatUnread?: number; onOpenChat?: () => void }) {
+export default function TopBar({ me, title, onSignOut, collapsed, onToggleSidebar, chatUnread = 0, onOpenChat, recruit }: { me: Person; title: string; onSignOut: () => void; collapsed: boolean; onToggleSidebar: () => void; chatUnread?: number; onOpenChat?: () => void; recruit?: { inCrm: boolean; hrmsHome: string } }) {
   const router = useRouter();
   const [q, setQ] = useState("");
   const [menu, setMenu] = useState(false);
@@ -78,6 +78,12 @@ export default function TopBar({ me, title, onSignOut, collapsed, onToggleSideba
       )}
 
       <div className="ml-auto flex shrink-0 items-center gap-1">
+        {recruit && (
+          <div role="group" aria-label="Switch application" data-testid="crm-switch" className="mr-2 flex rounded-full bg-[var(--background)] p-0.5 text-[12px] font-medium">
+            <Link href={recruit.hrmsHome} aria-current={!recruit.inCrm ? "page" : undefined} className={`rounded-full px-3 py-1 ${!recruit.inCrm ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-indigo-600"}`}>HRMS</Link>
+            <Link href="/dashboard/recruit" aria-current={recruit.inCrm ? "page" : undefined} className={`rounded-full px-3 py-1 ${recruit.inCrm ? "bg-indigo-600 text-white" : "text-slate-600 hover:text-indigo-600"}`}>Recruit CRM</Link>
+          </div>
+        )}
         <DemoRoleMenu role={me.supervisor ? "SUPERVISOR" : me.role} name={fullName} />
         <ThemeIconButton className={iconBtn} />
         {onOpenChat && (

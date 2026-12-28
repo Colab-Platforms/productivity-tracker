@@ -27,7 +27,7 @@ import { saveUpload, readStored, deleteStored, contentTypeFor } from "../../lib/
 import { parseIsoDay } from "../../lib/dates.js";
 import { auditNote, changedFields } from "../../lib/auditContext.js";
 import { notifyUsers } from "../../lib/notify.js";
-import { deciderIdsForCompany } from "../../lib/companyAccess.js";
+import { deciderIdsForCompany, accessFor, assertCompany } from "../../lib/companyAccess.js";
 
 const BCRYPT_COST = 10;
 const STAFF_ROLES = new Set(["HR", "ADMIN"]);
@@ -279,10 +279,19 @@ export async function createHire(
     shiftId?: string;
     teamId?: string;
     dateOfJoining?: string;
+    // Only the Recruit CRM sets this: the company the candidate applied to. It is accepted only for a company the viewer may act on.
+    platformId?: string;
   }
 ) {
   const viewer = await actor(viewerId);
   assertStaff(String(viewer.role));
+  let target: { platformId: string; platform: { slug: string; employeeCodePrefix: string | null; name: string } } = { platformId: viewer.platformId, platform: viewer.platform };
+  if (data.platformId && data.platformId !== viewer.platformId) {
+    assertCompany(await accessFor(viewerId), data.platformId);
+    const p = await prisma.platform.findUnique({ where: { id: data.platformId }, select: { slug: true, employeeCodePrefix: true, name: true } });
+    if (!p) throw new Error("NOT_FOUND");
+    target = { platformId: data.platformId, platform: p };
+  }
 
   const email = data.email?.trim().toLowerCase();
   if (!email || !data.firstName?.trim() || !data.lastName?.trim()) {
@@ -293,19 +302,19 @@ export async function createHire(
   }
 
   const clash = await prisma.user.findFirst({
-    where: { platformId: viewer.platformId, email },
+    where: { platformId: target.platformId, email },
     select: { id: true },
   });
   if (clash) throw new Error("EMAIL_TAKEN");
 
-  await ensureRequirements(viewer.platformId);
+  await ensureRequirements(target.platformId);
 
   const employeeCode =
     data.employeeCode?.trim() ||
     (await nextEmployeeCode(
-      viewer.platformId,
-      viewer.platform.employeeCodePrefix,
-      viewer.platform.slug
+      target.platformId,
+      target.platform.employeeCodePrefix,
+      target.platform.slug
     ));
 
   const passwordHash = await bcrypt.hash(data.temporaryPassword, BCRYPT_COST);
@@ -313,7 +322,7 @@ export async function createHire(
   const user = await prisma.$transaction(async (tx) => {
     const created = await tx.user.create({
       data: {
-        platformId: viewer.platformId,
+        platformId: target.platformId,
         email,
         passwordHash,
         firstName: data.firstName.trim(),
@@ -338,7 +347,7 @@ export async function createHire(
         where: { id: data.teamId },
         select: { platformId: true },
       });
-      if (!team || team.platformId !== viewer.platformId) throw new Error("TEAM_NOT_FOUND");
+      if (!team || team.platformId !== target.platformId) throw new Error("TEAM_NOT_FOUND");
       await tx.teamMember.create({ data: { teamId: data.teamId, userId: created.id } });
     }
 
@@ -353,7 +362,7 @@ export async function createHire(
       employeeCode: user.employeeCode,
       email: user.email,
       temporaryPassword: data.temporaryPassword,
-      platform: viewer.platform.name,
+      platform: target.platform.name,
     },
   };
 }

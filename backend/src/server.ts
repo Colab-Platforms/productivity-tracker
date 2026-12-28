@@ -45,6 +45,7 @@ import supervisorRoutes from "./modules/supervisor/supervisor.routes.js";
 import loginActivityRoutes from "./modules/login-activity/loginActivity.routes.js";
 import breakMonitorRoutes from "./modules/break-monitor/breakMonitor.routes.js";
 import personalDetailsRoutes from "./modules/personal/personal.routes.js";
+import recruitRoutes from "./modules/recruit/recruit.routes.js";
 import { startLoginActivityPurge } from "./modules/login-activity/loginEvents.js";
 import { typingAudience } from "./modules/chat/chat.service.js";
 import { startRealtime } from "./lib/realtime.js";
@@ -180,6 +181,7 @@ api.use("/supervisor", supervisorRoutes);
 api.use("/login-activity", loginActivityRoutes);
 api.use("/break-monitor", breakMonitorRoutes);
 api.use("/personal-details", personalDetailsRoutes);
+api.use("/recruit", recruitRoutes);
 
 // The demo area of this server (/api/demo-app/...): the SAME routes, but every request there runs inside the demo context (see lib/demoContext.ts),
 // where the database is the separate demo database and tokens use the separate demo secret. Live addresses never enter that context.
