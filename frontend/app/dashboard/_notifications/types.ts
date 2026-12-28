@@ -5,6 +5,10 @@ export type Inbox = { unread: number; items: Item[] };
 
 // The short label shown on each notification, by type.
 export const TYPE_LABEL: Record<string, string> = {
+  RECRUIT_ADDED: "Recruiter access",
+  RECRUIT_ASSIGNED: "Candidates assigned",
+  RECRUIT_SHORTLISTED: "Candidate shortlisted",
+  RECRUIT_SELECTED: "Candidate selected",
   TASK_ASSIGNED: "Task assigned",
   TASK_PROPOSED: "Needs approval",
   TASK_SUBMITTED: "Submitted for review",

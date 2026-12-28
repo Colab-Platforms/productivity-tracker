@@ -337,6 +337,23 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
 ];
 
 // The Productivity Supervisor's own menu (instead of the Employee menu): my own work first, then read-only monitoring of everyone.
+// The Recruit CRM sidebar: shown instead of the HRMS menu while a /dashboard/recruit page is open. HR sees everything, a recruiter only their own list.
+const CRM_HR_GROUPS: { title: string; items: NavItem[] }[] = [
+  {
+    title: "Recruit CRM",
+    items: [
+      { href: "/dashboard/recruit", label: "Recruit Dashboard", ready: true, icon: I.grid },
+      { href: "/dashboard/recruit/candidates", label: "Candidates", ready: true, icon: I.team },
+      { href: "/dashboard/recruit/jobs", label: "Job Roles", ready: true, icon: I.list },
+      { href: "/dashboard/recruit/recruiters", label: "Recruiters", ready: true, icon: I.userplus },
+      { href: "/dashboard/recruit/templates", label: "Email Templates", ready: true, icon: I.mail },
+    ],
+  },
+];
+const CRM_RECRUITER_GROUPS: { title: string; items: NavItem[] }[] = [
+  { title: "Recruit CRM", items: [{ href: "/dashboard/recruit/candidates", label: "My Candidates", ready: true, icon: I.team }] },
+];
+
 const SUPERVISOR_GROUPS: { title: string; items: NavItem[] }[] = [
   {
     title: "My Workspace",
@@ -403,6 +420,8 @@ export default function DashboardLayout({
       return next;
     });
   const [crmAllowed, setCrmAllowed] = useState(false);
+  // Recruit CRM: who may use it (HR and recruiters HR added). The server decides; this only decides whether to show the switch.
+  const [recruit, setRecruit] = useState<{ allowed: boolean; isHr: boolean } | null>(null);
   const [pendingQueries, setPendingQueries] = useState(0);
   const [chatUnread, setChatUnread] = useState(0);
   // The chat drawer (opened from the header icon, the sidebar item, a desktop alert or the old /dashboard/chat address).
@@ -468,6 +487,13 @@ export default function DashboardLayout({
     apiGet<{ allowed: boolean }>("/crm-reports/access")
       .then((r) => setCrmAllowed(r.allowed === true))
       .catch(() => setCrmAllowed(false));
+  }, [meId]);
+
+  useEffect(() => {
+    if (!meId) return;
+    apiGet<{ allowed: boolean; isHr: boolean }>("/recruit/me")
+      .then((r) => setRecruit({ allowed: r.allowed === true, isHr: r.isHr === true }))
+      .catch(() => setRecruit(null));
   }, [meId]);
 
   // Query Desk / Complaint Centre: how many items are waiting for this person (queries to answer, corrections to decide, information asked of them).
@@ -588,8 +614,12 @@ export default function DashboardLayout({
 
   const fullName = `${me.firstName} ${me.lastName}`.trim();
   // The page title for the header: the sidebar label of the current page, the dashboard name on the person's own home.
-  const headerTitle = pageTitle(me.supervisor ? SUPERVISOR_ITEMS : GROUPS.flatMap((g) => g.items), pathname, me.role, pathname === homeFor(me.role, me.supervisor) ? (dashboardTitle(me.role, me.supervisor) ?? "Today") : null);
-  const groups = me.supervisor
+  const headerTitle = pageTitle(pathname.startsWith("/dashboard/recruit") ? [...CRM_HR_GROUPS, ...CRM_RECRUITER_GROUPS].flatMap((g) => g.items) : me.supervisor ? SUPERVISOR_ITEMS : GROUPS.flatMap((g) => g.items), pathname, me.role, pathname === homeFor(me.role, me.supervisor) ? (dashboardTitle(me.role, me.supervisor) ?? "Today") : null);
+  const inCrm = pathname.startsWith("/dashboard/recruit") && recruit?.allowed === true;
+  const recruitGroups = recruit?.isHr ? CRM_HR_GROUPS : CRM_RECRUITER_GROUPS;
+  const groups = inCrm
+    ? recruitGroups
+    : me.supervisor
     ? SUPERVISOR_GROUPS
     : GROUPS.map((g) => ({
         ...g,
@@ -632,6 +662,21 @@ export default function DashboardLayout({
         )}
       </div>
 
+      {recruit?.allowed && !compact && (
+        <Link
+          href={inCrm ? homeFor(me.role, me.supervisor) : "/dashboard/recruit"}
+          onClick={() => setOpen(false)}
+          data-testid="crm-switch-side"
+          className="mx-3 mb-2 flex h-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] text-[12px] font-medium text-indigo-600 hover:bg-[var(--nav-hover)] lg:hidden"
+        >
+          {inCrm ? "Back to HRMS" : "Open Recruit CRM"}
+        </Link>
+      )}
+      {inCrm && !compact && (
+        <Link href={homeFor(me.role, me.supervisor)} className="mx-3 mb-1 hidden h-9 shrink-0 items-center rounded-lg px-3 text-[12px] font-medium text-slate-500 hover:bg-[var(--nav-hover)] hover:text-indigo-600 lg:flex">
+          ← Back to HRMS
+        </Link>
+      )}
       <nav className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-4">
         {groups.map((group) => (
           <div key={group.title} className="mb-3">
@@ -787,7 +832,7 @@ export default function DashboardLayout({
             </div>
           </header>
 
-          <TopBar me={me} title={headerTitle} onSignOut={signOut} collapsed={collapsed} onToggleSidebar={toggleSidebar} chatUnread={chatUnread} onOpenChat={() => openChat()} />
+          <TopBar me={me} title={headerTitle} onSignOut={signOut} collapsed={collapsed} onToggleSidebar={toggleSidebar} chatUnread={chatUnread} onOpenChat={() => openChat()} recruit={recruit?.allowed ? { inCrm, hrmsHome: homeFor(me.role, me.supervisor) } : undefined} />
 
           <main className="app-container app-main animate-in">{children}</main>
         </div>
