@@ -11,7 +11,7 @@
 // ===========================================================================
 
 import { useEffect, useMemo, useState } from "react";
-import { apiGet, apiPatch, apiPost } from "@/lib/api";
+import { apiGet, apiPatch, apiPost, apiPut } from "@/lib/api";
 import { Modal } from "./Modal";
 import { PendingPhotoPicker, savePendingPhoto } from "../_photos/Avatar";
 import { SearchSelect, type Opt } from "./SearchSelect";
@@ -119,6 +119,9 @@ export default function AddEmployeeModal({ onClose, onDone }: { onClose: () => v
   const [photo, setPhoto] = useState<File | null>(null);
   // Employee type (Permanent / Probation / Contract / Intern). The person stays an Employee in the system; this is saved right after they are created.
   const [employmentType, setEmploymentType] = useState("");
+  // Optional address, saved right after the person is created (same route as Edit employee > Personal details).
+  const [address, setAddress] = useState({ addressLine1: "", addressLine2: "", city: "", state: "", country: "" });
+  const setAddr = (k: keyof typeof address, v: string) => setAddress((a) => ({ ...a, [k]: v }));
   const [photoNote, setPhotoNote] = useState("");
   const [result, setResult] = useState<CommitResult | null>(null);
   const [copied, setCopied] = useState(false);
@@ -292,8 +295,14 @@ export default function AddEmployeeModal({ onClose, onDone }: { onClose: () => v
         try { await apiPatch(`/admin/users/${newId}`, { employmentType }); }
         catch (e) { typeNote = `The employee type was not saved: ${e instanceof Error ? e.message : "try again"} You can set it from Edit employee.`; }
       }
+      let addrNote = "";
+      const addrBody = Object.fromEntries(Object.entries(address).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
+      if (newId && Object.keys(addrBody).length > 0) {
+        try { await apiPut(`/personal-details/${newId}`, addrBody); }
+        catch (e) { addrNote = `The address was not saved: ${e instanceof Error ? e.message : "try again"} You can add it from Edit employee.`; }
+      }
       const photoText = note ? `The employee was added, but the photo was not saved: ${note} You can add it from Edit employee.` : "";
-      setPhotoNote([photoText, typeNote].filter(Boolean).join(" "));
+      setPhotoNote([photoText, typeNote, addrNote].filter(Boolean).join(" "));
       onDone(`Added ${form.fullName.trim()}`);
     } catch (err) {
       setErrors({ form: err instanceof Error ? err.message : "Could not add the employee." });
@@ -424,6 +433,29 @@ export default function AddEmployeeModal({ onClose, onDone }: { onClose: () => v
           noValidate
         >
           {errors.form && <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{errors.form}</div>}
+
+          <Section title="Address (optional)" sub="Where the person lives. HR can also add or change it later from Edit employee.">
+            <Field>
+              <Label htmlFor="ae-addr1">Address line 1</Label>
+              <input id="ae-addr1" maxLength={200} value={address.addressLine1} onChange={(e) => setAddr("addressLine1", e.target.value)} className={inputCls()} />
+            </Field>
+            <Field>
+              <Label htmlFor="ae-addr2">Address line 2</Label>
+              <input id="ae-addr2" maxLength={200} value={address.addressLine2} onChange={(e) => setAddr("addressLine2", e.target.value)} className={inputCls()} />
+            </Field>
+            <Field>
+              <Label htmlFor="ae-city">City</Label>
+              <input id="ae-city" maxLength={80} value={address.city} onChange={(e) => setAddr("city", e.target.value)} className={inputCls()} />
+            </Field>
+            <Field>
+              <Label htmlFor="ae-state">State</Label>
+              <input id="ae-state" maxLength={80} value={address.state} onChange={(e) => setAddr("state", e.target.value)} className={inputCls()} />
+            </Field>
+            <Field>
+              <Label htmlFor="ae-country">Country</Label>
+              <input id="ae-country" maxLength={80} value={address.country} onChange={(e) => setAddr("country", e.target.value)} className={inputCls()} />
+            </Field>
+          </Section>
 
           <Section title="Profile photo (optional)">
             <PendingPhotoPicker file={photo} onFile={setPhoto} />
