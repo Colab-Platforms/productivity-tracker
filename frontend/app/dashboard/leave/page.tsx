@@ -46,7 +46,8 @@ type FormOptions = {
   options: { id: string; name: string; code: string | null }[];
   projects: { id: string; name: string }[];
 };
-type Mine = { year: number; taken: Taken; pending: number; requests: Request[] };
+type MonthTaken = { month: number; taken: Taken };
+type Mine = { year: number; taken: Taken; monthly?: MonthTaken[]; pending: number; requests: Request[] };
 type Review = Request & { person: { id: string; name: string; employeeCode: string | null; designation: string | null }; takenThisYear: Taken };
 type TeamLeave = { year: number; pending: Review[]; answered: Review[] };
 type PeopleScope = { orgTotal: number; filteredTotal: number };
@@ -55,6 +56,7 @@ type PersonDetail = {
   year: number;
   person: { name: string; employeeCode: string | null; designation: string | null };
   taken: Taken;
+  monthly?: MonthTaken[];
   requests: Request[];
   days: { date: string; leaveType: string; isHalfDay: boolean; fromRequest: boolean }[];
 };
@@ -93,6 +95,39 @@ function useApi<T>(path: string | null, reload: number) {
 function Badge({ status, step, r }: { status: string; step?: ManagerStep; r?: FlowFields }) {
   if (r?.stage && r.stageLabel) return <StageBadge stage={r.stage} label={r.stageLabel} />;
   return <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLE[status] ?? ""}`}>{stepBadge(status, step) ?? STATUS_LABEL[status] ?? status}</span>;
+}
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+// Leave taken, worked out for each calendar month on its own (a half day counts 0.5). The months add up to the year total shown above.
+function MonthlyTaken({ months }: { months?: MonthTaken[] }) {
+  if (!months) return null;
+  return (
+    <div className="mt-4 overflow-x-auto" data-testid="leave-monthly">
+      <table className="w-full min-w-[480px] text-left text-sm">
+        <thead>
+          <tr className="text-xs text-slate-400">
+            <th className="py-1.5 font-medium">Month</th>
+            {["Casual", "Sick", "Earned", "Unpaid", "Other", "Total"].map((h) => <th key={h} className="py-1.5 text-right font-medium">{h}</th>)}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-indigo-100">
+          {months.map((m) => {
+            const t = m.taken;
+            const other = (t.PLANNED ?? 0) + (t.COMP_OFF ?? 0) + (t.OTHER ?? 0);
+            const cells = [t.CASUAL, t.SICK, t.EARNED, t.UNPAID, other];
+            return (
+              <tr key={m.month} data-month={m.month} className={t.total > 0 ? "" : "text-slate-300"}>
+                <td className="py-1.5 font-medium">{MONTH_NAMES[m.month - 1]}</td>
+                {cells.map((v, i) => <td key={i} className="py-1.5 text-right tabular-nums">{v > 0 ? num(v) : "–"}</td>)}
+                <td className="py-1.5 text-right font-semibold tabular-nums">{t.total > 0 ? num(t.total) : "–"}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function TakenChips({ t }: { t: Taken }) {
@@ -178,9 +213,10 @@ function LeaveContent() {
   const team = useApi<TeamLeave>(isApprover ? "/leave/manager/requests" : null, reload);
 
   const [year, setYear] = useState(new Date().getFullYear());
+  const [month, setMonth] = useState(0); // 0 = the whole year, 1-12 = that calendar month only (HR's Leave taken table)
   const [search, setSearch] = useState("");
   const takenQuery = filterQuery(filters);
-  const summary = useApi<Summary>(isHr && tab === "taken" && ready ? "/leave/summary?year=" + year + (takenQuery ? "&" + takenQuery : "") : null, reload);
+  const summary = useApi<Summary>(isHr && tab === "taken" && ready ? "/leave/summary?year=" + year + (month ? "&month=" + month : "") + (takenQuery ? "&" + takenQuery : "") : null, reload);
   const [personId, setPersonId] = useState<string | null>(null);
   const person = useApi<PersonDetail>(personId ? `/leave/person/${personId}?year=${year}` : null, reload);
 
@@ -315,6 +351,8 @@ function LeaveContent() {
               {mine.data && mine.data.pending > 0 && <span className="ml-3 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700">{mine.data.pending} {flow ? "pending" : "waiting for HR"}</span>}
             </p>
             <div className="mt-3">{mine.data && <TakenChips t={mine.data.taken} />}</div>
+            <p className="mt-5 text-sm font-semibold text-slate-900">Month by month</p>
+            <MonthlyTaken months={mine.data?.monthly} />
           </section>
 
           <section className={`${card} p-6`}>
@@ -574,9 +612,13 @@ function LeaveContent() {
         />
         <section className={`${card} p-6`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-semibold text-slate-900">Leave taken in {year}</h2>
+            <h2 className="font-semibold text-slate-900">Leave taken in {month ? `${MONTH_NAMES[month - 1]} ${year}` : year}</h2>
             <div className="flex gap-2">
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name or ID" className="rounded-xl border border-indigo-100 px-3 py-2 text-sm" />
+              <select aria-label="Month" value={month} onChange={(e) => setMonth(Number(e.target.value))} className="rounded-xl border border-indigo-100 bg-white px-3 py-2 text-sm">
+                <option value={0}>Whole year</option>
+                {MONTH_NAMES.map((n, i) => <option key={n} value={i + 1}>{n}</option>)}
+              </select>
               <select aria-label="Year" value={year} onChange={(e) => setYear(Number(e.target.value))} className="rounded-xl border border-indigo-100 bg-white px-3 py-2 text-sm">
                 {[0, 1, 2].map((i) => {
                   const y = new Date().getFullYear() - i;
@@ -641,6 +683,7 @@ function LeaveContent() {
                 <p className="text-sm text-slate-500">Taken in {person.data.year}</p>
                 <p className="text-2xl font-semibold text-slate-900">{num(person.data.taken.total)} {unit(person.data.taken.total, "day")}</p>
                 <div className="mt-2"><TakenChips t={person.data.taken} /></div>
+                <MonthlyTaken months={person.data.monthly} />
               </div>
               <div>
                 <p className="mb-2 text-sm font-semibold text-slate-900">Requests</p>

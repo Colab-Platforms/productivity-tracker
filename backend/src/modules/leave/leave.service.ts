@@ -93,24 +93,49 @@ function emptyTaken(): Taken {
 }
 
 // Leave per person for a calendar year, by type. Half days count 0.5.
-async function takenByUser(platformId: string | string[] | undefined, year: number, userIds?: string[]) {
-  const rows = await prisma.leaveDay.findMany({
+// month: 1-12 limits the count to that calendar month; without it the whole year is counted.
+function parseMonth(value: unknown): number | null {
+  if (value === undefined || value === null || value === "") return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 12 ? n : null;
+}
+
+async function leaveDayRows(platformId: string | string[] | undefined, from: Date, to: Date, userIds?: string[]) {
+  return prisma.leaveDay.findMany({
     where: {
       ...(platformId ? { platformId: Array.isArray(platformId) ? { in: platformId } : platformId } : {}),
-      date: { gte: new Date(Date.UTC(year, 0, 1)), lte: new Date(Date.UTC(year, 11, 31)) },
+      date: { gte: from, lte: to },
       ...(userIds ? { userId: { in: userIds } } : {}),
     },
-    select: { userId: true, leaveType: true, isHalfDay: true },
+    select: { userId: true, date: true, leaveType: true, isHalfDay: true },
   });
+}
+
+function addDay(t: Taken, r: { leaveType: unknown; isHalfDay: boolean }) {
+  const n = r.isHalfDay ? 0.5 : 1;
+  t[String(r.leaveType)] = (t[String(r.leaveType)] ?? 0) + n;
+  t.total += n;
+}
+
+async function takenByUser(platformId: string | string[] | undefined, year: number, userIds?: string[], month: number | null = null) {
+  const from = new Date(Date.UTC(year, month ? month - 1 : 0, 1));
+  const to = month ? new Date(Date.UTC(year, month, 0)) : new Date(Date.UTC(year, 11, 31));
+  const rows = await leaveDayRows(platformId, from, to, userIds);
   const map = new Map<string, Taken>();
   for (const r of rows) {
     const t = map.get(r.userId) ?? emptyTaken();
-    const n = r.isHalfDay ? 0.5 : 1;
-    t[String(r.leaveType)] = (t[String(r.leaveType)] ?? 0) + n;
-    t.total += n;
+    addDay(t, r);
     map.set(r.userId, t);
   }
   return map;
+}
+
+// The same count worked out for each calendar month separately (index 0 = January ... 11 = December). The months add up to the year.
+async function takenByMonth(platformId: string | string[] | undefined, year: number, userId: string) {
+  const rows = await leaveDayRows(platformId, new Date(Date.UTC(year, 0, 1)), new Date(Date.UTC(year, 11, 31)), [userId]);
+  const months = Array.from({ length: 12 }, () => emptyTaken());
+  for (const r of rows) addDay(months[r.date.getUTCMonth()], r);
+  return months.map((taken, i) => ({ month: i + 1, taken }));
 }
 
 const personSelect = { id: true, firstName: true, lastName: true, employeeCode: true, designation: true } as const;
@@ -429,7 +454,7 @@ export async function awayList(userId: string, fromParam?: unknown, toParam?: un
 export async function myLeave(userId: string, yearParam?: unknown) {
   const me = await who(userId);
   const year = parseYear(yearParam, me.timezone);
-  const [requests, taken] = await Promise.all([
+  const [requests, taken, monthly] = await Promise.all([
     prisma.leaveRequest.findMany({
       where: { userId },
       orderBy: { createdAt: "desc" },
@@ -437,11 +462,13 @@ export async function myLeave(userId: string, yearParam?: unknown) {
       include: { decidedBy: deciderSelect },
     }),
     takenByUser(me.platformId, year, [userId]),
+    takenByMonth(me.platformId, year, userId),
   ]);
   const [steps, extra] = await Promise.all([stepViews("LEAVE", requests.map((r) => r.id)), decorate(requests)]);
   return {
     year,
     taken: taken.get(userId) ?? emptyTaken(),
+    monthly,
     pending: requests.filter((r) => r.status === "PENDING" || r.status === "ON_HOLD").length,
     requests: requests.map((r) => ({ ...requestView(r), managerStep: steps.get(r.id) ?? null, ...extra.get(r.id) })),
   };
@@ -878,9 +905,10 @@ export async function managerDecide(managerId: string, requestId: string, decisi
 }
 
 // Everyone in the company with the leave they have taken this year.
-export async function leaveSummary(viewerId: string, yearParam?: unknown, hr?: HrFilters) {
+export async function leaveSummary(viewerId: string, yearParam?: unknown, hr?: HrFilters, monthParam?: unknown) {
   const v = await decider(viewerId);
   const year = parseYear(yearParam, v.timezone);
+  const month = parseMonth(monthParam); // 1-12 = that month only, none = the whole year
   const everyone = await prisma.user.findMany({ where: { ...scopeOf(v), status: { notIn: await leftStatuses() } }, select: { id: true } });
   const narrowed = await narrowIds(everyone.map((u) => u.id), hr);
   const [people, taken, pending] = await Promise.all([
@@ -889,7 +917,7 @@ export async function leaveSummary(viewerId: string, yearParam?: unknown, hr?: H
       select: personSelect,
       orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
     }),
-    takenByUser(takenScope(v), year),
+    takenByUser(takenScope(v), year, undefined, month),
     prisma.leaveRequest.groupBy({
       by: ["userId"],
       where: { ...scopeOf(v), status: { in: await openIn() } },
@@ -899,6 +927,7 @@ export async function leaveSummary(viewerId: string, yearParam?: unknown, hr?: H
   const pend = new Map(pending.map((p) => [p.userId, p._count]));
   return {
     year,
+    month,
     scope: narrowed.scope,
     people: people.map((p) => ({
       id: p.id,
@@ -922,7 +951,7 @@ export async function personLeave(viewerId: string, personId: string, yearParam?
     select: { ...personSelect, platformId: true },
   });
   if (!person) throw new Error("NOT_FOUND");
-  const [requests, days, taken] = await Promise.all([
+  const [requests, days, taken, monthly] = await Promise.all([
     prisma.leaveRequest.findMany({
       where: { userId: personId, fromDate: { lte: yEnd }, toDate: { gte: yStart } },
       orderBy: { fromDate: "desc" },
@@ -934,6 +963,7 @@ export async function personLeave(viewerId: string, personId: string, yearParam?
       select: { date: true, leaveType: true, isHalfDay: true, leaveRequestId: true },
     }),
     takenByUser(person.platformId, year, [personId]),
+    takenByMonth(person.platformId, year, personId),
   ]);
   return {
     year,
@@ -944,6 +974,7 @@ export async function personLeave(viewerId: string, personId: string, yearParam?
       designation: person.designation,
     },
     taken: taken.get(personId) ?? emptyTaken(),
+    monthly,
     requests: requests.map(requestView),
     days: days.map((d) => ({
       date: iso(d.date),

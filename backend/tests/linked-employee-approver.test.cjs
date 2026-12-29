@@ -78,7 +78,7 @@ const PW = "Lea@12345678";
 
     console.log("## 4. Limits stay");
     ok("a task tagged to Ritik by Sahil is decidable by Roshan as well", await (async () => { const t = await post(SAHL, "LEA tagged ritik", RITK.id); return t.s === 200 || t.s === 400; })());
-    ok("Ritik cannot use manager-only routes (assign, HR, admin)", (await call("POST", "/tasks/assigned", RITK.tok, { userId: SAHL.id, title: "x" })).s >= 400 && (await call("GET", "/admin/users", RITK.tok)).s === 403);
+    ok("Ritik can hand a task to a person he is linked to, but not to anyone else, and cannot use HR or admin routes (changed 2026-12-09: linked approvers may assign to their linked people)", [200, 201].includes((await call("POST", "/tasks/assigned", RITK.tok, { userId: SAHL.id, title: "x" })).s) && (await call("POST", "/tasks/assigned", RITK.tok, { userId: OTHR.id, title: "y" })).s >= 400 && (await call("GET", "/admin/users", RITK.tok)).s === 403);
     ok("Ritik's own task is not in his own queue", !(await queue(RITK)).b.all?.some((t) => t.userId === RITK.id));
     ok("nobody else's reporting structure changed (Other still reports to Roshan only)", (await q(`select "reportsToId" from users where id=$1`, [OTHR.id]))[0].reportsToId === ROSH.id && (await q(`select count(*)::int n from reporting_manager_links where "userId"=$1`, [OTHR.id]))[0].n === 0);
 

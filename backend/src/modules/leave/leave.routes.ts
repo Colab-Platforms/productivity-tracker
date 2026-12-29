@@ -107,7 +107,7 @@ router.post(
   "/manager/requests/:id/decide",
   run(async (req) => { const out = await leave.managerDecide(req.user!.userId, String(req.params.id), req.body?.decision, req.body?.note); await signalRequestOwner("leave", String(req.params.id)); return out; })
 );
-router.get("/summary", run((req) => leave.leaveSummary(req.user!.userId, req.query.year, parseFilters(req.query as Record<string, unknown>))));
+router.get("/summary", run((req) => leave.leaveSummary(req.user!.userId, req.query.year, parseFilters(req.query as Record<string, unknown>), req.query.month)));
 router.get("/person/:id", run((req) => leave.personLeave(req.user!.userId, String(req.params.id), req.query.year)));
 
 export default router;

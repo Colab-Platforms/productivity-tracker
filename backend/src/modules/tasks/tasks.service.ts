@@ -395,7 +395,7 @@ export async function listTasks(userId: string) {
     selfApproves: selfManagedMode || (!ctx.user.reportsToId && entryForm.managers.length === 0),
     selfManagedMode,
     // true for an Employee who holds TASK_ASSIGN_COMPANY (Productivity Supervisors): the page then shows the "Assign Tasks" tab. The server enforces it again on every call.
-    canAssignCompany: String(ctx.role) === "EMPLOYEE" && (await hasCapability(userId, CAP_TASK_ASSIGN_COMPANY)),
+    canAssignCompany: String(ctx.role) === "EMPLOYEE" && ((await hasCapability(userId, CAP_TASK_ASSIGN_COMPANY)) || ((await hasCapability(userId, CAP_TASK_APPROVE_COMPANY)) && (await linkedReportIds(userId)).length > 0)),
     // true for an Employee who holds TASK_APPROVE_COMPANY: Daily Tasks then shows the "Employee submitted tasks" tab, where only tasks tagged to them can be decided.
     canApproveCompany: String(ctx.role) === "EMPLOYEE" && (await hasCapability(userId, CAP_TASK_APPROVE_COMPANY)) && ((await isSupervisor(userId)) || (await linkedReportIds(userId)).length > 0),
     score,

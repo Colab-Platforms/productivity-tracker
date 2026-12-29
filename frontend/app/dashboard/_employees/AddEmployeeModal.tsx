@@ -11,7 +11,7 @@
 // ===========================================================================
 
 import { useEffect, useMemo, useState } from "react";
-import { apiGet, apiPost } from "@/lib/api";
+import { apiGet, apiPatch, apiPost } from "@/lib/api";
 import { Modal } from "./Modal";
 import { PendingPhotoPicker, savePendingPhoto } from "../_photos/Avatar";
 import { SearchSelect, type Opt } from "./SearchSelect";
@@ -117,6 +117,8 @@ export default function AddEmployeeModal({ onClose, onDone }: { onClose: () => v
   const [errors, setErrors] = useState<Errors>({});
   const [saving, setSaving] = useState(false);
   const [photo, setPhoto] = useState<File | null>(null);
+  // Employee type (Permanent / Probation / Contract / Intern). The person stays an Employee in the system; this is saved right after they are created.
+  const [employmentType, setEmploymentType] = useState("");
   const [photoNote, setPhotoNote] = useState("");
   const [result, setResult] = useState<CommitResult | null>(null);
   const [copied, setCopied] = useState(false);
@@ -284,7 +286,14 @@ export default function AddEmployeeModal({ onClose, onDone }: { onClose: () => v
       setResult(done);
       // The photo is saved against the new person right after they are created. If that fails the person still exists; they can add it from Edit.
       const note = await savePendingPhoto(done.credentials[0]?.userId, photo);
-      setPhotoNote(note ? `The employee was added, but the photo was not saved: ${note} You can add it from Edit employee.` : "");
+      let typeNote = "";
+      const newId = done.credentials[0]?.userId;
+      if (employmentType && newId) {
+        try { await apiPatch(`/admin/users/${newId}`, { employmentType }); }
+        catch (e) { typeNote = `The employee type was not saved: ${e instanceof Error ? e.message : "try again"} You can set it from Edit employee.`; }
+      }
+      const photoText = note ? `The employee was added, but the photo was not saved: ${note} You can add it from Edit employee.` : "";
+      setPhotoNote([photoText, typeNote].filter(Boolean).join(" "));
       onDone(`Added ${form.fullName.trim()}`);
     } catch (err) {
       setErrors({ form: err instanceof Error ? err.message : "Could not add the employee." });
@@ -467,6 +476,16 @@ export default function AddEmployeeModal({ onClose, onDone }: { onClose: () => v
                 ))}
               </select>
               {lookups.roles.length < 4 && <p className="mt-1.5 text-xs text-slate-400">Only an Admin can create HR or Admin accounts.</p>}
+            </Field>
+            <Field hint="Optional. An intern is still an Employee in the app; this only marks their type.">
+              <Label htmlFor="ae-type">Employee type</Label>
+              <select id="ae-type" value={employmentType} onChange={(e) => setEmploymentType(e.target.value)} className={inputCls()}>
+                <option value="">Not set</option>
+                <option value="PERMANENT">Permanent</option>
+                <option value="PROBATION">Probation</option>
+                <option value="CONTRACT">Contract</option>
+                <option value="INTERN">Intern</option>
+              </select>
             </Field>
             <Field error={errors.managerId} hint="Optional. They approve this person's tasks and see their attendance.">
               <Label htmlFor="ae-manager">Reporting manager</Label>

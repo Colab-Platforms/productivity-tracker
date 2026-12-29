@@ -9,7 +9,8 @@ import { platformToday } from "../../lib/dates.js";
 import { auditNote } from "../../lib/auditContext.js";
 import { emitTaskChange } from "../../lib/realtime.js";
 import { notifyUsers } from "../../lib/notify.js";
-import { CAP_TASK_ASSIGN_COMPANY, hasCapability } from "../../lib/capabilities.js";
+import { CAP_TASK_APPROVE_COMPANY, CAP_TASK_ASSIGN_COMPANY, hasCapability } from "../../lib/capabilities.js";
+import { linkedReportIds } from "../../lib/reportingLinks.js";
 import { isSupervisor, monitoringWhere } from "../../lib/supervisor.js";
 import { starsFor } from "./tasks.rating.js";
 import { notTracked, timersFor } from "./tasks.timer.js";
@@ -147,8 +148,10 @@ async function ready() {
 async function managerContext(userId: string) {
   const ctx = await userContext(userId);
   const role = String(ctx.role);
-  if (role === "MANAGER" || role === "ADMIN") return { id: userId, role, platformId: ctx.platformId, assigner: false };
-  if (role === "EMPLOYEE" && (await hasCapability(userId, CAP_TASK_ASSIGN_COMPANY))) return { id: userId, role, platformId: ctx.platformId, assigner: true };
+  if (role === "MANAGER" || role === "ADMIN") return { id: userId, role, platformId: ctx.platformId, assigner: false, linked: false };
+  if (role === "EMPLOYEE" && (await hasCapability(userId, CAP_TASK_ASSIGN_COMPANY))) return { id: userId, role, platformId: ctx.platformId, assigner: true, linked: false };
+  // An Employee approver (TASK_APPROVE_COMPANY) who is an ADDITIONAL reporting manager of named people may also hand work to exactly those people.
+  if (role === "EMPLOYEE" && (await hasCapability(userId, CAP_TASK_APPROVE_COMPANY)) && (await linkedReportIds(userId)).length > 0) return { id: userId, role, platformId: ctx.platformId, assigner: true, linked: true };
   throw new Error("NOT_ALLOWED");
 }
 
@@ -158,7 +161,9 @@ async function managerContext(userId: string) {
  * but is not a supervisor is limited to their OWN company. In both cases: ACTIVE accounts only, never an ADMIN account (Admins are not assigned work), never
  * themselves. Managers and HR are eligible (only Admin accounts are excluded); no project, department or reporting-line restriction applies.
  */
-async function assignScope(actor: { id: string; platformId: string }) {
+async function assignScope(actor: { id: string; platformId: string; linked?: boolean }) {
+  // A linked Employee approver reaches exactly the people they are an additional manager of (never an Admin account, never themselves).
+  if (actor.linked) return { id: { in: (await linkedReportIds(actor.id)).filter((x) => x !== actor.id) }, status: "ACTIVE" as never, role: { not: "ADMIN" as never } };
   const company = (await isSupervisor(actor.id)) ? await monitoringWhere() : { platformId: actor.platformId };
   return { ...company, status: "ACTIVE" as never, role: { not: "ADMIN" as never }, id: { not: actor.id } };
 }
@@ -227,7 +232,7 @@ export async function assignNew(managerId: string, body: Record<string, unknown>
     // the companies they reach (a Productivity Supervisor: all of them; otherwise their own).
     if (targetId === managerId) throw new Error("CANNOT_ASSIGN_SELF");
     if (String(target.role) === "ADMIN") throw new Error("ASSIGN_TO_EMPLOYEES_ONLY");
-    const inScope = await prisma.user.count({ where: { ...(await assignScope(actor)), id: targetId } });
+    const inScope = await prisma.user.count({ where: { AND: [await assignScope(actor), { id: targetId }] } });
     if (inScope === 0) throw new Error("NOT_SAME_COMPANY");
   } else if (actor.role === "ADMIN") {
     // An Admin assigns to employees of the companies they act on (company access), never to HR or another Admin.

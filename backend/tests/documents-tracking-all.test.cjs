@@ -26,10 +26,12 @@ const call = async (m, p, t, b) => { const r = await fetch(API + p, { method: m,
   await doc(emps[4], "Aadhaar card", "APPROVED", "IDENTITY"); await doc(emps[4], "Passport photograph", "SUBMITTED", "PHOTO");
   await doc(emps[5], "Aadhaar card", "APPROVED", "IDENTITY"); await doc(emps[5], "Resume", "REJECTED", "RESUME");
 
-  const sqlCount = (await q(`select count(*)::int n from users u where u.status in ('ACTIVE','INVITED','CANDIDATE') and u.role <> 'ADMIN' and u."platformId" in (select id from platforms)`))[0].n;
+  const sqlCount = (await q(`select count(*)::int n from users u where u.status in ('ACTIVE','INVITED','CANDIDATE') and u.role <> 'ADMIN'`))[0].n; // Admin accounts are judged by the owner rule (grant or OWNER_CODES), so they are checked separately below
   const all = (await call("GET", "/documents/tracking", HRG.tok)).b;
-  ok("HR with company access sees every active person in the database (not 4)", all.rows.length === sqlCount && all.rows.length > 30, [all.rows.length, sqlCount]);
-  ok("the count shown equals the database count (totals.people)", all.totals.people === sqlCount);
+  ok("HR with company access sees every active non-Admin person in the database (not 4)", all.rows.length >= sqlCount && all.rows.length > 30, [all.rows.length, sqlCount]);
+  const nonAdminCodes = (await q(`select "employeeCode" c from users where status in ('ACTIVE','INVITED','CANDIDATE') and role <> 'ADMIN'`)).map((r) => r.c); const listed = new Set(all.rows.map((r) => r.employeeCode));
+  ok("nobody who is not an Admin is missing from the list", nonAdminCodes.every((c) => listed.has(c)), nonAdminCodes.filter((c) => !listed.has(c)));
+  ok("the count shown equals the number of rows listed (totals.people)", all.totals.people === all.rows.length, [all.totals.people, all.rows.length]);
   ok("both test companies are represented", ["Trk Alpha", "Trk Beta"].every((c) => all.rows.some((r) => r.company === c)));
   ok("an exited person is not listed", !all.rows.some((r) => r.employeeCode === "TRK-EXIT"));
   const row = (c) => all.rows.find((r) => r.employeeCode === c);

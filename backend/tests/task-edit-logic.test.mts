@@ -20,9 +20,9 @@ t("which route an edit takes: pending and sent back edit directly; approved and 
   assert.equal(editRoute("APPROVED", true), "CORRECTION");
   assert.equal(editRoute("PENDING", true), "CORRECTION", "a rated task never edits directly, whatever the status says");
 });
-t("the date and the approving manager are editable directly but never through a correction", () => {
+t("the date and the approving manager are editable directly; a correction may change the date (owner decision) but never the approving manager", () => {
   assert.ok(DIRECT_FIELDS.includes("date") && DIRECT_FIELDS.includes("managerId"));
-  assert.ok(!CORRECTION_FIELDS.includes("date" as never) && !CORRECTION_FIELDS.includes("managerId" as never));
+  assert.ok(CORRECTION_FIELDS.includes("date" as never) && !CORRECTION_FIELDS.includes("managerId" as never));
   for (const f of ["title", "description", "projectId", "hoursSpent", "priority", "progress", "blockedReason"]) assert.ok(CORRECTION_FIELDS.includes(f as never), f);
 });
 t("diff lists only what changed, in a stable order, and treats null and blank the same", () => {

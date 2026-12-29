@@ -438,7 +438,11 @@ export default function TodayView() {
     };
     check();
     const id = setInterval(check, 15000);
-    return () => clearInterval(id);
+    // A background or sleeping tab has its timers slowed or paused, so also check the moment the person looks at the page again.
+    const onShow = () => { if (document.visibilityState === "visible") check(); };
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("focus", check);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onShow); window.removeEventListener("focus", check); };
   }, [base.data?.timezone, base.data?.today]);
   const range = todayStr ? presetRange(preset, todayStr, custom) : null;
   const rangeError =
