@@ -7,6 +7,8 @@ import { useMe } from "../layout";
 import { clockTime, dayLabel, hm } from "../reports/_team/format";
 import FilterBar from "../_filters/FilterBar";
 import { filterQuery, useFilterOptions, useHrFilters } from "../_filters/useHrFilters";
+import { downloadReportXlsx } from "../reports/_team/reportXlsx";
+import { CALENDAR_EXPORT_COLUMNS, calendarExportFilename, calendarExportRows } from "./calendarXlsx";
 
 // ATTENDANCE CALENDAR: one coloured status per person per day, from the person's FIRST check-in of the day (company timezone):
 // at or before 9:45 = Present, up to 10:15 = Late, after 10:15 = Half day (and the 3rd late working day in a row is a half day). Leave, holidays, week-offs, "not tracked" days and Absent
@@ -85,6 +87,10 @@ export default function AttendanceCalendarPage() {
   const [picked, setPicked] = useState<{ userId: string; date: string } | null>(null);
   // Show only people who have at least one day with this status in the range (chosen with the legend chips, or from a dashboard link).
   const [statusFilter, setStatusFilter] = useState<Status | "">("");
+  // Download Excel: HR and Admin only (the server still decides who is in the list); built from exactly what is on screen.
+  const canDownload = me ? ["HR", "ADMIN"].includes(me.role) : false;
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
 
   useEffect(() => {
     const qs = new URLSearchParams(window.location.search);
@@ -131,6 +137,24 @@ export default function AttendanceCalendarPage() {
   const earlyLabel = data?.earlyLogout?.label ?? "Early Logout – 4:00 PM";
   const pickedRow = picked ? byKey.get(`${picked.userId}|${picked.date}`) ?? null : null;
   const pickedPerson = picked ? personById.get(picked.userId) ?? null : null;
+
+  async function downloadExcel() {
+    if (!data || downloading) return;
+    setDownloading(true);
+    setDownloadError("");
+    try {
+      const rows = calendarExportRows(data.people, data.rows);
+      await downloadReportXlsx(
+        calendarExportFilename(data.from, data.to),
+        [{ name: "Attendance", cols: CALENDAR_EXPORT_COLUMNS, rows }],
+        { report: "Attendance Report", period: `${data.from} to ${data.to}`, filters: [], exportedAt: new Date(), exportedBy: null, timezone: data.timezone, infoSheet: false },
+      );
+    } catch (e) {
+      setDownloadError((e as Error).message || "Could not create the Excel file.");
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   const go = (delta: number) => setRange(monthRange(data?.from ?? new Date().toISOString().slice(0, 10), delta));
 
@@ -183,6 +207,14 @@ export default function AttendanceCalendarPage() {
           </>
         )}
         <button type="button" onClick={() => { setRange({}); setUserId(""); clear(); }} className="rounded-xl px-3 py-2 text-sm font-medium text-indigo-600 hover:bg-indigo-50">Reset dates and filters</button>
+        {canDownload && (
+          <div className="ml-auto flex flex-col items-end gap-1">
+            <button type="button" onClick={downloadExcel} disabled={!data || loading || downloading} aria-busy={downloading} className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+              {downloading ? "Preparing…" : "Download Excel"}
+            </button>
+            {downloadError && <span role="alert" className="text-xs text-red-600">{downloadError}</span>}
+          </div>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2">
